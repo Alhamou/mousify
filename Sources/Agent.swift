@@ -270,6 +270,13 @@ final class Agent {
             else { DispatchQueue.main.async { [self] in resetPhase() } }
         }
         let reason = why ?? ""
+        // the speech word list is new: if the Live setup is refused, drop it once and carry on without it
+        if Engine.current == .live, !Config.vocabulary.isEmpty, reason.contains("1007") || reason.lowercased().contains("vocabulary") {
+            Config.vocabRejected = true
+            Log.d("live: setup refused with the word list, retrying without it")
+            if listening { ensureSession() }
+            return
+        }
         let normal = reason.contains("goAway") || reason.contains(" 1000")
         if !normal {
             failures = failures.filter { Date().timeIntervalSince($0) < 30 } + [Date()]

@@ -23,9 +23,10 @@ enum Config {
     /// Stop listening after this long with no speech and no running task.
     /// Words the speech transcript should expect (Gemini Live `customVocabulary`): app names and the Syrian verbs
     /// people use with a computer. Without it short Arabic commands often come back as Spanish or Hindi gibberish.
-    /// MOUSIFY_VOCAB=0 turns it off.
+    /// MOUSIFY_VOCAB=0 turns it off; it is also dropped for the rest of the run if the Live setup refuses it.
+    static var vocabRejected = false
     static var vocabulary: [String] {
-        if env["MOUSIFY_VOCAB"] == "0" { return [] }
+        if env["MOUSIFY_VOCAB"] == "0" || vocabRejected { return [] }
         return ["Mousify", "Safari", "Chrome", "Google Chrome", "Finder", "Gmail", "YouTube", "Facebook", "WhatsApp",
                 "Telegram", "Notes", "Calculator", "System Settings", "Desktop", "Downloads", "Screenshot", "Claude", "ChatGPT",
                 "سكّر", "سكّرها", "افتح", "افتحها", "فوت", "طلاع", "ارجع", "رجّع", "كبّس", "اضغط", "دوّر", "فتّش", "نزّل",
