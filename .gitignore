@@ -3,3 +3,4 @@ backup/
 dist/
 .DS_Store
 *.wav
+prototype/
