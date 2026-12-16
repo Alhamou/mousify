@@ -1,5 +1,5 @@
 // Draws the app icon (assets/icon-1024.png): the ghost cursor on a dark tile, with sound waves.
-// Run: swift tools/make-icon.swift  (then build.sh turns it into Sawt.icns)
+// Run: swift tools/make-icon.swift  (then make assets/Mousify.icns with iconutil)
 import AppKit
 
 let S: CGFloat = 1024

@@ -10,7 +10,7 @@ final class Agent {
 
     private let mic = Mic()
     private var fileMic: FileMic?
-    private let work = DispatchQueue(label: "sawt.work", qos: .userInitiated)
+    private let work = DispatchQueue(label: "mousify.work", qos: .userInitiated)
 
     private let liveLock = NSLock()
     private var _live: ModelSession?
@@ -111,7 +111,7 @@ final class Agent {
         }
         if file != nil { go(); return }
         Mic.requestPermission { [self] ok in
-            if ok { go() } else { ui.show(.error, "ما عندي إذن للمايك. افتح System Settings ← Privacy ← Microphone وفعّل Sawt") }
+            if ok { go() } else { ui.show(.error, "ما عندي إذن للمايك. افتح System Settings ← Privacy ← Microphone وفعّل Mousify") }
         }
     }
 
@@ -180,7 +180,7 @@ final class Agent {
         if AXIsProcessTrusted() { return true }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
-        ui.show(.error, "لازم تعطي Sawt صلاحية Accessibility من System Settings ← Privacy & Security ← Accessibility، وبعدين جرّب")
+        ui.show(.error, "لازم تعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security ← Accessibility، وبعدين جرّب")
         return false
     }
 
@@ -244,7 +244,7 @@ final class Agent {
             + (lastOpened.isEmpty ? "" : "\nLAST ITEM YOU OPENED: \(lastOpened)")
         work.async { [self] in
             lastSentHash = nil
-            if let note { s.sendText(note, turnComplete: false); if Config.env["SAWT_DEBUG"] != nil { Log.d(note) } }
+            if let note { s.sendText(note, turnComplete: false); if Config.env["MOUSIFY_DEBUG"] != nil { Log.d(note) } }
         }
     }
 
@@ -624,7 +624,7 @@ final class Agent {
         let mode = SafetyMode.current
         guard Safety.needsApproval(risk, mode) else { return true }
         Log.d("  approval needed (\(risk), mode \(mode.title)): \(title)")
-        if let auto = Config.env["SAWT_AUTO_APPROVE"] {          // tests only: answer the approval automatically after 2 s
+        if let auto = Config.env["MOUSIFY_AUTO_APPROVE"] {          // tests only: answer the approval automatically after 2 s
             DispatchQueue.main.async { [self] in
                 ui.phase = .approval
                 ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · وضع \(mode.title)") { _ in }

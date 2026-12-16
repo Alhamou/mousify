@@ -3,7 +3,9 @@
 <h1 align="center">Mousify</h1>
 
 <p align="center"><b>Talk to your Mac. It reads the screen, clicks, types and answers.</b><br>
-A voice agent for macOS. The app is called <b>Sawt</b> (صوت, "voice").</p>
+A voice agent for macOS.</p>
+
+<p align="center"><a href="https://github.com/Alhamou/mousify/releases/latest"><b>Download the latest release</b></a></p>
 
 ---
 
@@ -33,22 +35,26 @@ It never talks back. Answers, questions and approvals appear in a small black pa
 
 ## Install
 
+**Download:** get `Mousify-x.y.z.dmg` from [Releases](https://github.com/Alhamou/mousify/releases/latest) and drag Mousify to Applications. It is signed with a Developer ID and notarized by Apple.
+
+**Or build it yourself:**
+
 ```bash
 git clone https://github.com/Alhamou/mousify.git
 cd mousify
-./build.sh --install          # builds Sawt.app and copies it to ~/Applications
+./build.sh --install          # builds Mousify.app and copies it to ~/Applications
 ```
 
-Add your key to `~/.zprofile`. The app reads the file directly, so this also works when it's opened from Finder.
+Then add your key to `~/.zprofile`. The app reads the file directly, so this also works when it's opened from Finder.
 
 ```bash
 echo 'export GEMINI_API_KEY="your-key"' >> ~/.zprofile
 echo 'export OPENAI_API_KEY="your-key"' >> ~/.zprofile   # optional, for the GPT engine
 ```
 
-Open `~/Applications/Sawt.app` and grant two permissions:
+Open Mousify and grant two permissions:
 
-1. **Accessibility:** System Settings → Privacy & Security → Accessibility → enable Sawt.
+1. **Accessibility:** System Settings → Privacy & Security → Accessibility → enable Mousify.
 2. **Microphone:** asked the first time it listens.
 
 `build.sh` signs with your "Apple Development" identity if you have one, so macOS keeps the permissions across rebuilds. Without one it signs ad hoc, and you may have to grant Accessibility again after each rebuild.
@@ -80,7 +86,7 @@ In every mode, text on screen, in web pages and in emails is treated as data, ne
 
 ### Engines
 
-Switch from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved. `SAWT_ENGINE=live|flash|gpt` overrides it.
+Switch from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved. `MOUSIFY_ENGINE=live|flash|gpt` overrides it.
 
 | Engine | Model | How it works | Key |
 |---|---|---|---|
@@ -108,7 +114,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 
 - What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
 - Nothing else is sent, nothing is stored remotely, and there is no telemetry.
-- A small log is kept at `~/Library/Logs/Sawt.log` and capped at 512 KB.
+- A small log is kept at `~/Library/Logs/Mousify.log` and capped at 512 KB.
 
 ## Project layout
 
@@ -128,10 +134,12 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Prompt.swift` | system prompt and tool declarations |
 | `Sources/Config.swift` | models, key lookup, log |
 | `tools/make-icon.swift` | draws `assets/icon-1024.png` |
+| `build.sh` | local build, signed with your Apple Development identity |
+| `release.sh` | Developer ID signing, notarization and DMG for a release |
 
 ## Debug and test flags
 
-Run the binary directly: `build/Sawt.app/Contents/MacOS/Sawt …`
+Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 
 - `--text "cmd1 || cmd2"`: run typed commands one after another.
 - `--audio file.wav`: use a 16 kHz mono WAV file as the microphone.
@@ -139,10 +147,18 @@ Run the binary directly: `build/Sawt.app/Contents/MacOS/Sawt …`
 - `--exit`: quit when the task ends.
 - `--map` / `--page`: print what the model sees for the front app.
 - Environment variables:
-  - `SAWT_ENGINE`, `SAWT_MODEL`, `SAWT_FLASH_MODEL`, `SAWT_GPT_MODEL`: engine and models.
-  - `SAWT_SILENCE_MS`: end-of-speech pause, default 850.
-  - `SAWT_TARGET=AppName`: the app to act on.
-  - `SAWT_DEBUG=1`: verbose log.
+  - `MOUSIFY_ENGINE`, `MOUSIFY_MODEL`, `MOUSIFY_FLASH_MODEL`, `MOUSIFY_GPT_MODEL`: engine and models.
+  - `MOUSIFY_SILENCE_MS`: end-of-speech pause, default 850.
+  - `MOUSIFY_TARGET=AppName`: the app to act on.
+  - `MOUSIFY_DEBUG=1`: verbose log.
+
+## Releasing
+
+```bash
+./release.sh 1.0.0      # → dist/Mousify-1.0.0.dmg, signed and notarized
+```
+
+It needs a "Developer ID Application" certificate and a notarytool profile. Set `TEAM_ID` and `NOTARY_PROFILE` to use your own.
 
 ## Contributing
 

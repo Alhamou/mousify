@@ -21,7 +21,7 @@ final class GPTSession: NSObject, ModelSession, URLSessionWebSocketDelegate {
     private(set) var closed = false
     private var task: URLSessionWebSocketTask?
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
-    private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 1; q.name = "sawt.gpt"; return q }()
+    private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 1; q.name = "mousify.gpt"; return q }()
     private let lock = NSLock()
     private var pending: [String] = []
     private var setup: [String: Any] = [:]
@@ -120,7 +120,7 @@ final class GPTSession: NSObject, ModelSession, URLSessionWebSocketDelegate {
 
     private func handle(_ e: [String: Any]) {
         let type = e["type"] as? String ?? ""
-        if Config.env["SAWT_DEBUG"] != nil, !type.hasSuffix(".delta") { Log.d("gpt ← \(type)") }
+        if Config.env["MOUSIFY_DEBUG"] != nil, !type.hasSuffix(".delta") { Log.d("gpt ← \(type)") }
         switch type {
         case "session.created":
             if let d = try? JSONSerialization.data(withJSONObject: setup), let s = String(data: d, encoding: .utf8) {

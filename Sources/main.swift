@@ -1,6 +1,6 @@
 import AppKit
 
-/// Sawt — talk to your Mac. Menu-bar app + floating panel; tap the right ⌥ key to talk.
+/// Mousify — talk to your Mac. Menu-bar app + floating panel; tap the right ⌥ key to talk.
 /// Test flags: --text "command"  --audio file.wav  --exit (quit after the first task)
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var ui: UIModel!
@@ -19,11 +19,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         agent = Agent(ui: ui, cursor: cursor, panel: panel)
         setupStatusItem()
         setupHotkey()
-        Log.d("Sawt started · engine \(Engine.current.rawValue) (\(Engine.current.model)) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
+        Log.d("Mousify started · engine \(Engine.current.rawValue) (\(Engine.current.model)) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
-            ui.show(.error, "أول مرة: اعطي Sawt صلاحية Accessibility من System Settings ← Privacy & Security", seconds: 20)
+            ui.show(.error, "أول مرة: اعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security", seconds: 20)
         } else if Config.apiKey() == nil {
             ui.show(.error, "ما لقيت GEMINI_API_KEY بـ ~/.zprofile", seconds: 20)
         }
@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupStatusItem() {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        status.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sawt")
+        status.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Mousify")
         rebuildMenu()
     }
 
@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(item("رجّع الشريط لمكانه", #selector(resetPanel)))
         menu.addItem(item("افتح السجل", #selector(openLog)))
-        menu.addItem(item("اطلع من Sawt", #selector(quit)))
+        menu.addItem(item("اطلع من Mousify", #selector(quit)))
         menu.delegate = self
         status.menu = menu
     }
@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func setEngine(_ sender: NSMenuItem) {
         agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
     }
-    @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Sawt.log")) }
+    @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")) }
     @objc private func resetPanel() { panel.resetPosition() }
     @objc private func quit() { NSApp.terminate(nil) }
 

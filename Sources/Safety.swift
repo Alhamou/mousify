@@ -84,7 +84,7 @@ enum Safety {
         return composer ? .moderate : .light
     }
 
-    /// Password / card / one-time-code fields: Sawt never types into these.
+    /// Password / card / one-time-code fields: Mousify never types into these.
     static func looksSecret(_ label: String) -> Bool {
         let l = label.lowercased()
         return ["password", "passcode", "passwort", "one-time", "otp", "verification code", "security code", "cvv", "cvc",

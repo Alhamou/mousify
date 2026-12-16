@@ -73,7 +73,7 @@ enum Screen {
 
     /// The app the user is looking at: the front-most normal window that isn't ours.
     static func targetApp() -> NSRunningApplication? {
-        if let forced = Config.env["SAWT_TARGET"],
+        if let forced = Config.env["MOUSIFY_TARGET"],
            let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == forced }) { return app }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID,
            front.activationPolicy == .regular { return front }

@@ -13,7 +13,7 @@ final class Mic {
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
     private var buffer = Data()
     private var running = false
-    private let q = DispatchQueue(label: "sawt.mic")
+    private let q = DispatchQueue(label: "mousify.mic")
     private var listenerInstalled = false
     private var restartWork: DispatchWorkItem?
     private var peak: Float = 0
@@ -104,7 +104,7 @@ final class Mic {
         var sum: Float = 0
         for i in 0..<n { let v = Float(p[i]) / 32768; sum += v * v }
         let level = min(1, sqrt(sum / Float(n)) * 6)
-        if Config.env["SAWT_DEBUG"] != nil {
+        if Config.env["MOUSIFY_DEBUG"] != nil {
             peak = max(peak, level); frames += n
             if frames >= 32000 { Log.d(String(format: "mic: peak level %.3f over 2 s", peak)); peak = 0; frames = 0 }
         }

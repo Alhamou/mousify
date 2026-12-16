@@ -7,7 +7,7 @@ enum Prompt {
     }
 
     private static let base = """
-    You are Sawt, a voice agent that operates the user's Mac. The user speaks Arabic (usually Syrian/Levantine dialect) \
+    You are Mousify, a voice agent that operates the user's Mac. The user speaks Arabic (usually Syrian/Levantine dialect) \
     or English, often mixing in English app and tech words. You NEVER speak aloud and never reply with prose: you act \
     ONLY by calling functions. Everything the user should read goes through answer or ask.
 

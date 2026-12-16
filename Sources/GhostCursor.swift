@@ -1,9 +1,9 @@
 import AppKit
 import QuartzCore
 
-/// Sawt's own pointer: a click-through overlay that shows where the agent is acting.
+/// Mousify's own pointer: a click-through overlay that shows where the agent is acting.
 /// The user's real mouse is never moved by it. A classic pointer (same shape as the app icon): black inside,
-/// a white rim and a thin black outline, with a light trail. While Sawt listens it stays on screen and breathes slowly.
+/// a white rim and a thin black outline, with a light trail. While Mousify listens it stays on screen and breathes slowly.
 final class GhostCursor {
     private var overlays: [(screen: NSScreen, window: NSWindow, root: CALayer)] = []
     private let cursor = CALayer()

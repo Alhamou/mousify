@@ -20,7 +20,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
     private(set) var closed = false
     private var task: URLSessionWebSocketTask?
     private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: queue)
-    private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 1; q.name = "sawt.live"; return q }()
+    private let queue: OperationQueue = { let q = OperationQueue(); q.maxConcurrentOperationCount = 1; q.name = "mousify.live"; return q }()
     private var pending: [String] = []          // messages queued until setupComplete
     private let lock = NSLock()
 
@@ -125,7 +125,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         if let va = m["voiceActivity"] as? [String: Any], let type = va["type"] as? String {
             onVoice?(type == "ACTIVITY_START")
         }
-        if Config.env["SAWT_DEBUG"] != nil, m["toolCall"] == nil {
+        if Config.env["MOUSIFY_DEBUG"] != nil, m["toolCall"] == nil {
             if let sc = m["serverContent"] as? [String: Any], sc["modelTurn"] != nil || sc["outputTranscription"] != nil || sc["turnComplete"] != nil {
                 var d = sc; if var mt = d["modelTurn"] as? [String: Any], let parts = mt["parts"] as? [[String: Any]] {
                     mt["parts"] = parts.map { p in p["inlineData"] != nil ? ["inlineData": "…audio…"] : p }; d["modelTurn"] = mt }

@@ -354,7 +354,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     func resetPosition() { anchor = nil; layout() }
 
     /// The panel takes the keyboard only while the text field is open. Giving it back must really release key
-    /// status, or Sawt's own keystrokes (cmd+v, return…) would land in the panel instead of the target app.
+    /// status, or Mousify's own keystrokes (cmd+v, return…) would land in the panel instead of the target app.
     func focusForTyping(_ on: Bool) {
         if on { panel.makeKey(); return }
         guard panel.isKeyWindow else { return }

@@ -29,7 +29,7 @@ enum Engine: String, CaseIterable {
     case live, flash, gpt
     static var current: Engine {
         get {
-            if let e = Config.env["SAWT_ENGINE"].flatMap(Engine.init(rawValue:)) { return e }
+            if let e = Config.env["MOUSIFY_ENGINE"].flatMap(Engine.init(rawValue:)) { return e }
             return UserDefaults.standard.string(forKey: "engine").flatMap(Engine.init(rawValue:)) ?? .live
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "engine") }
@@ -72,7 +72,7 @@ final class FlashSession: ModelSession {
     private(set) var ready = false
     private(set) var closed = false
 
-    private let q = DispatchQueue(label: "sawt.flash")
+    private let q = DispatchQueue(label: "mousify.flash")
     private var apiKey = ""
     private var system = ""
     private var tools: [[String: Any]] = []
