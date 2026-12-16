@@ -1,0 +1,145 @@
+import AppKit
+
+/// Sawt — talk to your Mac. Menu-bar app + floating panel; tap the right ⌥ key to talk.
+/// Test flags: --text "command"  --audio file.wav  --exit (quit after the first task)
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var ui: UIModel!
+    var panel: PanelController!
+    var cursor: GhostCursor!
+    var agent: Agent!
+    var status: NSStatusItem!
+    private var optDownAt: Date?
+    private var optClean = false
+    private var monitors: [Any] = []
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        ui = UIModel()
+        panel = PanelController(model: ui)
+        cursor = GhostCursor()
+        agent = Agent(ui: ui, cursor: cursor, panel: panel)
+        setupStatusItem()
+        setupHotkey()
+        Log.d("Sawt started · model \(Config.model) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
+        if !AXIsProcessTrusted() {
+            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(opts)
+            ui.show(.error, "أول مرة: اعطي Sawt صلاحية Accessibility من System Settings ← Privacy & Security", seconds: 20)
+        } else if Config.apiKey() == nil {
+            ui.show(.error, "ما لقيت GEMINI_API_KEY بـ ~/.zprofile", seconds: 20)
+        }
+
+        let args = CommandLine.arguments
+        if args.contains("--map") || args.contains("--page") {          // debugging: print what the model would see
+            DispatchQueue.global().async {
+                if let app = Screen.targetApp() {
+                    print(args.contains("--page") ? Screen.readPage(app) : Screen.build(app).text)
+                }
+                exit(0)
+            }
+            return
+        }
+        agent.exitWhenDone = args.contains("--exit")
+        if let i = args.firstIndex(of: "--text"), i + 1 < args.count {
+            // several commands: "first || second || third" run one after another
+            var queue = args[i + 1].components(separatedBy: "||").map { $0.trimmingCharacters(in: .whitespaces) }
+            let first = queue.removeFirst()
+            agent.onTaskEnd = { [weak self] in
+                guard !queue.isEmpty else { return false }
+                let next = queue.removeFirst()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { Log.d("── next command: \(next)"); self?.agent.submitText(next) }
+                return true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.agent.submitText(first) }
+        }
+        if let i = args.firstIndex(of: "--panel-text"), i + 1 < args.count {   // test: the real typing path (panel takes the keyboard)
+            let t = args[i + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [self] in
+                ui.typing = true; ui.onTypingChanged?(true)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [self] in
+                    Log.d("panel key before submit: \(panel.panel.isKeyWindow)")
+                    ui.typed = ""; ui.typing = false; ui.onTypingChanged?(false)
+                    Log.d("panel key after submit: \(panel.panel.isKeyWindow)")
+                    ui.onSubmitText?(t)
+                }
+            }
+        }
+        if let i = args.firstIndex(of: "--audio"), i + 1 < args.count {
+            let f = args[i + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.agent.startListening(file: f) }
+        }
+        if args.contains("--listen") { agent.startListening() }
+    }
+
+    // MARK: menu bar
+
+    private func setupStatusItem() {
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Sawt")
+        rebuildMenu()
+    }
+
+    private func rebuildMenu() {
+        let menu = NSMenu()
+        menu.addItem(item("احكي / وقّف السمع   (⌥ اليمين)", #selector(toggleListen)))
+        menu.addItem(item("اكتب أمر", #selector(typeCommand)))
+        menu.addItem(.separator())
+        let header = NSMenuItem(title: "وضع الأمان", action: nil, keyEquivalent: ""); header.isEnabled = false
+        menu.addItem(header)
+        for mode in SafetyMode.allCases {
+            let mi = item("\(mode.title) — \(mode.detail)", #selector(setMode(_:)))
+            mi.tag = mode.rawValue
+            mi.state = mode == SafetyMode.current ? .on : .off
+            menu.addItem(mi)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("رجّع الشريط لمكانه", #selector(resetPanel)))
+        menu.addItem(item("افتح السجل", #selector(openLog)))
+        menu.addItem(item("اطلع من Sawt", #selector(quit)))
+        menu.delegate = self
+        status.menu = menu
+    }
+    private func item(_ t: String, _ s: Selector) -> NSMenuItem {
+        let m = NSMenuItem(title: t, action: s, keyEquivalent: ""); m.target = self; return m
+    }
+    @objc private func toggleListen() { agent.hotkey() }
+    @objc private func typeCommand() { ui.typing = true; panel.focusForTyping(true) }
+    @objc private func setMode(_ sender: NSMenuItem) {
+        if let m = SafetyMode(rawValue: sender.tag) { SafetyMode.current = m; ui.mode = m }
+        rebuildMenu()
+    }
+    @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Sawt.log")) }
+    @objc private func resetPanel() { panel.resetPosition() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    // MARK: hotkey — tap the right Option key alone
+
+    private func setupHotkey() {
+        let handler: (NSEvent) -> Void = { [weak self] e in self?.key(e) }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: handler) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown], handler: { e in handler(e); return e }) { monitors.append(l) }
+    }
+
+    private func key(_ e: NSEvent) {
+        if e.type == .keyDown { optClean = false; return }
+        guard e.keyCode == 61 else { optClean = false; return }          // 61 = right Option
+        let down = e.modifierFlags.contains(.option)
+        if down {
+            optDownAt = Date(); optClean = e.modifierFlags.intersection([.command, .control, .shift]).isEmpty
+        } else if optClean, let t = optDownAt, Date().timeIntervalSince(t) < 0.45 {
+            optClean = false
+            agent.hotkey()
+        }
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        for mi in menu.items where mi.action == #selector(setMode(_:)) { mi.state = mi.tag == SafetyMode.current.rawValue ? .on : .off }
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
