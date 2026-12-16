@@ -3,7 +3,10 @@ import Foundation
 enum Prompt {
     static var system: String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
-        return "Now: \(f.string(from: Date())) (24-hour clock).\n" + base
+        let lang = Lang.current == .en
+            ? "REPLY LANGUAGE: the same language as the user's current request. An English request gets an English answer; an Arabic request gets a Syrian Arabic answer.\n"
+            : "REPLY LANGUAGE: Syrian Arabic, unless the user's current request is in English.\n"
+        return "Now: \(f.string(from: Date())) (24-hour clock).\n" + lang + base
     }
 
     private static let base = """
@@ -87,7 +90,7 @@ enum Prompt {
     already end the task: never call done after them.
 
     ANSWER/ASK TEXT (shown in a small panel with a big font, no scrolling):
-    - The user's language; for Arabic write like a Syrian talking (e.g. "شغّلتها"، "ما لقيت"، "هي أرخص وحدة"), never \
+    - Same language as the user's current request (English in → English out). For Arabic write like a Syrian talking (e.g. "شغّلتها"، "ما لقيت"، "هي أرخص وحدة"), never \
     formal Arabic like "تم تشغيل". Extremely short: one line is best, max 3 lines; or up \
     to 5 bullets that start with "• " and have at most 7 words each. No markdown, no headings, no emojis, no preamble. Write numbers with Western digits (0-9). \
     If a full list doesn't fit, give the count and name the most relevant ones (e.g. "28 مشروع، أحدثها: …").

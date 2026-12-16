@@ -4,13 +4,13 @@ import Foundation
 enum SafetyMode: Int, CaseIterable {
     case careful, balanced, guarded, full
 
-    var title: String { ["حذر", "متوسط", "كامل محمي", "كامل"][rawValue] }
+    var title: String { Lang.current == .ar ? ["حذر", "متوسط", "كامل محمي", "كامل"][rawValue] : ["Careful", "Balanced", "Full + guard", "Full"][rawValue] }
     var detail: String {
         switch self {
-        case .careful: return "بسألك قبل أي كبسة حساسة: حفظ، إرسال، إغلاق، حذف"
-        case .balanced: return "العادي لحاله. الحذف والنقل والقص والإرسال والدفع بموافقتك"
-        case .guarded: return "كل شي لحاله، إلا الحذف والدفع والشغلات الخطيرة"
-        case .full: return "كل شي لحاله بدون ما يرجعلك"
+        case .careful: return L("asks before anything sensitive: save, send, close, delete", "بسألك قبل أي كبسة حساسة: حفظ، إرسال، إغلاق، حذف")
+        case .balanced: return L("everyday actions alone; delete, move, send and pay need your OK", "العادي لحاله. الحذف والنقل والقص والإرسال والدفع بموافقتك")
+        case .guarded: return L("everything alone, except delete, pay and other risky actions", "كل شي لحاله، إلا الحذف والدفع والشغلات الخطيرة")
+        case .full: return L("everything alone, never asks", "كل شي لحاله بدون ما يرجعلك")
         }
     }
     var symbol: String { ["lock.shield", "shield.lefthalf.filled", "shield", "bolt.shield"][rawValue] }
@@ -24,7 +24,7 @@ enum SafetyMode: Int, CaseIterable {
 enum Risk: Int, Comparable {
     case none, light, moderate, critical
     static func < (a: Risk, b: Risk) -> Bool { a.rawValue < b.rawValue }
-    var arabic: String { ["", "حساس", "تعديل/إرسال", "خطير"][rawValue] }
+    var arabic: String { Lang.current == .ar ? ["", "حساس", "تعديل/إرسال", "خطير"][rawValue] : ["", "sensitive", "change/send", "risky"][rawValue] }
 }
 
 enum Safety {

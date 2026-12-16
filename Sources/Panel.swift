@@ -17,6 +17,7 @@ final class UIModel: ObservableObject {
     @Published var typed = ""
     @Published var mode: SafetyMode = SafetyMode.current
     @Published var engine: Engine = Engine.current
+    @Published var lang: Lang = Lang.current
     var onEngine: ((Engine) -> Void)?
     @Published var device = ""
     @Published var approval: Approval?
@@ -31,6 +32,7 @@ final class UIModel: ObservableObject {
 
     private var hideWork: DispatchWorkItem?
     /// Arabic text whose line starts with a bullet or an English word would otherwise lay out left-to-right.
+    static func isArabic(_ s: String) -> Bool { s.unicodeScalars.contains(where: { (0x0600...0x06FF).contains($0.value) }) }
     static func rtl(_ s: String) -> String {
         guard s.unicodeScalars.contains(where: { (0x0600...0x06FF).contains($0.value) }) else { return s }
         return s.split(separator: "\n", omittingEmptySubsequences: false).map { "\u{200F}" + $0 }.joined(separator: "\n")
@@ -61,11 +63,11 @@ struct PanelView: View {
             pill
             if m.typing { field.transition(.move(edge: .top).combined(with: .opacity)) }
             if let a = m.approval { approvalCard(a).transition(.scale(scale: 0.96).combined(with: .opacity)) }
-            else if let msg = m.message { card(msg).transition(.scale(scale: 0.96).combined(with: .opacity)) }
-            else if !m.heard.isEmpty && [.hearing, .working].contains(m.phase) { heardLine }
+            else if let msg = m.message { card(msg).environment(\.layoutDirection, UIModel.isArabic(msg.text) ? .rightToLeft : .leftToRight).transition(.scale(scale: 0.96).combined(with: .opacity)) }
+            else if !m.heard.isEmpty && [.hearing, .working].contains(m.phase) { heardLine.environment(\.layoutDirection, UIModel.isArabic(m.heard) ? .rightToLeft : .leftToRight) }
         }
         .padding(.top, 6).padding(.bottom, 18).padding(.horizontal, 18)   // room for shadows
-        .environment(\.layoutDirection, .rightToLeft)
+        .environment(\.layoutDirection, m.lang == .ar ? .rightToLeft : .leftToRight)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: m.message)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: m.typing)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: m.approval != nil)
@@ -77,12 +79,12 @@ struct PanelView: View {
         HStack(spacing: 12) {
             modeMenu
             center.frame(minWidth: 150, alignment: .center)
-            iconButton(m.typing ? "keyboard.fill" : "keyboard", help: "اكتب أمر") {
+            iconButton(m.typing ? "keyboard.fill" : "keyboard", help: L("Type a command", "اكتب أمر")) {
                 m.typing.toggle(); m.onTypingChanged?(m.typing)
             }
             micButton
             if m.phase == .working || m.phase == .approval {
-                iconButton("stop.fill", help: "وقّف المهمة") { m.onStop?() }
+                iconButton("stop.fill", help: L("Stop the task", "وقّف المهمة")) { m.onStop?() }
                     .transition(.scale.combined(with: .opacity))
             }
         }
@@ -96,9 +98,9 @@ struct PanelView: View {
         switch m.phase {
         case .idle:
             HStack(spacing: 5) {
-                Text("اكبس").font(.system(size: 13, weight: .medium))
+                Text(L("Tap right", "اكبس")).font(.system(size: 13, weight: .medium))
                 Image(systemName: "option").font(.system(size: 12, weight: .bold))
-                Text("اليمين لتحكي").font(.system(size: 13, weight: .medium))
+                Text(L("to talk", "اليمين لتحكي")).font(.system(size: 13, weight: .medium))
             }
             .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
         case .connecting:
@@ -106,23 +108,23 @@ struct PanelView: View {
         case .listening, .hearing:
             HStack(spacing: 8) {
                 Wave(level: m.level, active: m.phase == .hearing)
-                Text(m.phase == .hearing ? "عم اسمعك" : "قول شو بدك").font(.system(size: 13, weight: .semibold))
+                Text(m.phase == .hearing ? L("Listening…", "عم اسمعك") : L("Say what you need", "قول شو بدك")).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85))
             }
         case .working:
             HStack(spacing: 8) {
                 Dots()
-                Text(m.status.isEmpty ? "عم اشتغل" : m.status).font(.system(size: 13, weight: .semibold))
+                Text(m.status.isEmpty ? L("Working", "عم اشتغل") : m.status).font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.85)).lineLimit(1).frame(maxWidth: 260)
             }
         case .approval:
-            Text("بدي موافقتك").font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+            Text(L("Needs your OK", "بدي موافقتك")).font(.system(size: 13, weight: .bold)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
         }
     }
 
     private var modeMenu: some View {
         Menu {
-            Section("وضع الأمان") {
+            Section(L("Safety mode", "وضع الأمان")) {
                 ForEach(SafetyMode.allCases, id: \.rawValue) { mode in
                     Button {
                         m.mode = mode; SafetyMode.current = mode
@@ -131,7 +133,7 @@ struct PanelView: View {
                     }
                 }
             }
-            Section("المحرك") {
+            Section(L("Engine", "المحرك")) {
                 ForEach(Engine.allCases, id: \.rawValue) { e in
                     Button { m.onEngine?(e) } label: {
                         Label("\(e.title) — \(e.detail)", systemImage: e == m.engine ? "checkmark" : e.symbol)
@@ -147,7 +149,7 @@ struct PanelView: View {
             .foregroundStyle(modeColor)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("وضع الأمان")
+        .help(L("Safety mode and engine", "وضع الأمان والمحرك"))
     }
     private var modeColor: Color {
         switch m.mode {
@@ -166,7 +168,7 @@ struct PanelView: View {
                     .foregroundStyle(m.micOn ? ink : .white.opacity(0.9))
             }
         }
-        .buttonStyle(.plain).help(m.micOn ? "وقّف السمع" : "ابدأ السمع")
+        .buttonStyle(.plain).help(m.micOn ? L("Stop listening", "وقّف السمع") : L("Start listening", "ابدأ السمع"))
     }
 
     private func iconButton(_ name: String, help: String, _ action: @escaping () -> Void) -> some View {
@@ -178,7 +180,7 @@ struct PanelView: View {
     }
 
     private var field: some View {
-        TextField("", text: $m.typed, prompt: Text("اكتب شو بدك… وEnter").foregroundColor(.white.opacity(0.4)))
+        TextField("", text: $m.typed, prompt: Text(L("Type what you need… then Enter", "اكتب شو بدك… وEnter")).foregroundColor(.white.opacity(0.4)))
             .textFieldStyle(.plain)
             .font(.system(size: 21, weight: .medium))
             .foregroundStyle(.white)
@@ -209,7 +211,7 @@ struct PanelView: View {
     private func card(_ msg: UIModel.Message) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if msg.kind == .question || msg.kind == .error {
-                Text(msg.kind == .question ? "سؤال" : "ما زبط")
+                Text(msg.kind == .question ? L("Question", "سؤال") : L("Didn't work", "ما زبط"))
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(msg.kind == .question ? Color(red: 0.55, green: 0.8, blue: 1) : Color(red: 1, green: 0.5, blue: 0.45))
             }
@@ -229,7 +231,7 @@ struct PanelView: View {
         .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
         .contentShape(Rectangle())
         .onTapGesture { m.message = nil }
-        .help("اكبس لتسكّر")
+        .help(L("Click to close", "اكبس لتسكّر"))
     }
 
     private func approvalCard(_ a: UIModel.Approval) -> some View {
@@ -239,11 +241,11 @@ struct PanelView: View {
             Text(a.detail).font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.6))
             HStack(spacing: 10) {
                 Button { a.decide(true) } label: {
-                    Text("موافق").font(.system(size: 17, weight: .bold)).foregroundStyle(ink)
+                    Text(L("Allow", "موافق")).font(.system(size: 17, weight: .bold)).foregroundStyle(ink)
                         .frame(width: 120, height: 40).background(Capsule().fill(.white))
                 }.buttonStyle(.plain)
                 Button { a.decide(false) } label: {
-                    Text("لا").font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
+                    Text(L("No", "لا")).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 90, height: 40).overlay(Capsule().strokeBorder(.white.opacity(0.4), lineWidth: 1.2))
                 }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
             }

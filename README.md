@@ -11,7 +11,7 @@ A voice agent for macOS.</p>
 
 You say what you want ("open the latest screenshot on the Desktop", "show me only last day's emails", "what's the cheapest one here?"). Mousify reads the screen as text, lets an LLM decide, and does it with its own on-screen pointer. Your real mouse is never taken over.
 
-It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. It is built and tuned for Arabic (Syrian dialect), and it understands English too.
+It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. You can speak English or Arabic (it is tuned for the Syrian dialect), and it answers in the language you used.
 
 ## Features
 
@@ -23,6 +23,7 @@ It never talks back. Answers, questions and approvals appear in a small black pa
   - Gemini Flash (thinks first).
   - OpenAI Realtime mini.
 - **Four safety modes.** Choose how often it asks before sensitive actions. It never types into password, card or one-time-code fields, in any mode.
+- **English or Arabic interface.** English is the default. Switch to Arabic from the menu-bar menu → Language.
 - **No accounts, no server, no database.** A single Swift app with no dependencies, built with `swiftc`.
 
 ## Requirements
@@ -67,7 +68,8 @@ Open Mousify and grant two permissions:
 | Stop listening | Tap right ⌥ or 🎙 again. It also stops by itself after 45 s of silence. |
 | Type a command | ⌨ in the panel, or in the menu-bar menu. Enter sends, Esc closes. |
 | Stop a running task | ■ in the panel, tap right ⌥, or say "وقف" / "stop". |
-| Move the panel | Drag it. Menu bar → "رجّع الشريط لمكانه" puts it back. |
+| Move the panel | Drag it. Menu bar → "Reset panel position" puts it back. |
+| Language | Menu bar → Language → English / العربية. |
 
 The microphone is always the system default input. It follows you to AirPods and back.
 
@@ -86,7 +88,7 @@ In every mode, text on screen, in web pages and in emails is treated as data, ne
 
 ### Engines
 
-Switch from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved. `MOUSIFY_ENGINE=live|flash|gpt` overrides it.
+Switch from the panel's shield menu or the menu-bar menu (section "Engine"). The choice is saved. `MOUSIFY_ENGINE=live|flash|gpt` overrides it.
 
 | Engine | Model | How it works | Key |
 |---|---|---|---|
@@ -150,6 +152,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_ENGINE`, `MOUSIFY_MODEL`, `MOUSIFY_FLASH_MODEL`, `MOUSIFY_GPT_MODEL`: engine and models.
   - `MOUSIFY_SILENCE_MS`: end-of-speech pause, default 850.
   - `MOUSIFY_TARGET=AppName`: the app to act on.
+  - `MOUSIFY_LANG=en|ar`: interface language.
   - `MOUSIFY_DEBUG=1`: verbose log.
 
 ## Releasing

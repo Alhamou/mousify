@@ -23,9 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
-            ui.show(.error, "أول مرة: اعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security", seconds: 20)
+            ui.show(.error, L("First run: give Mousify Accessibility access in System Settings → Privacy & Security", "أول مرة: اعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security"), seconds: 20)
         } else if Config.apiKey() == nil {
-            ui.show(.error, "ما لقيت GEMINI_API_KEY بـ ~/.zprofile", seconds: 20)
+            ui.show(.error, L("No GEMINI_API_KEY found in ~/.zprofile", "ما لقيت GEMINI_API_KEY بـ ~/.zprofile"), seconds: 20)
         }
 
         let args = CommandLine.arguments
@@ -80,10 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func rebuildMenu() {
         let menu = NSMenu()
-        menu.addItem(item("احكي / وقّف السمع   (⌥ اليمين)", #selector(toggleListen)))
-        menu.addItem(item("اكتب أمر", #selector(typeCommand)))
+        menu.addItem(item(L("Talk / stop listening   (right ⌥)", "احكي / وقّف السمع   (⌥ اليمين)"), #selector(toggleListen)))
+        menu.addItem(item(L("Type a command", "اكتب أمر"), #selector(typeCommand)))
         menu.addItem(.separator())
-        let header = NSMenuItem(title: "وضع الأمان", action: nil, keyEquivalent: ""); header.isEnabled = false
+        let header = NSMenuItem(title: L("Safety mode", "وضع الأمان"), action: nil, keyEquivalent: ""); header.isEnabled = false
         menu.addItem(header)
         for mode in SafetyMode.allCases {
             let mi = item("\(mode.title) — \(mode.detail)", #selector(setMode(_:)))
@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(mi)
         }
         menu.addItem(.separator())
-        let eh = NSMenuItem(title: "المحرك", action: nil, keyEquivalent: ""); eh.isEnabled = false
+        let eh = NSMenuItem(title: L("Engine", "المحرك"), action: nil, keyEquivalent: ""); eh.isEnabled = false
         menu.addItem(eh)
         for (i, e) in Engine.allCases.enumerated() {
             let mi = item("\(e.title) — \(e.detail)", #selector(setEngine(_:)))
@@ -101,9 +101,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(mi)
         }
         menu.addItem(.separator())
-        menu.addItem(item("رجّع الشريط لمكانه", #selector(resetPanel)))
-        menu.addItem(item("افتح السجل", #selector(openLog)))
-        menu.addItem(item("اطلع من Mousify", #selector(quit)))
+        menu.addItem(.separator())
+        let lh = NSMenuItem(title: L("Language", "اللغة"), action: nil, keyEquivalent: ""); lh.isEnabled = false
+        menu.addItem(lh)
+        for (i, l) in Lang.allCases.enumerated() {
+            let mi = item(l.title, #selector(setLang(_:)))
+            mi.tag = i
+            mi.state = l == Lang.current ? .on : .off
+            menu.addItem(mi)
+        }
+        menu.addItem(.separator())
+        menu.addItem(item(L("Reset panel position", "رجّع الشريط لمكانه"), #selector(resetPanel)))
+        menu.addItem(item(L("Open log", "افتح السجل"), #selector(openLog)))
+        menu.addItem(item(L("Quit Mousify", "اطلع من Mousify"), #selector(quit)))
         menu.delegate = self
         status.menu = menu
     }
@@ -118,6 +128,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func setEngine(_ sender: NSMenuItem) {
         agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
+    }
+    @objc private func setLang(_ sender: NSMenuItem) {
+        let l = Lang.allCases[sender.tag]
+        Lang.current = l; ui.lang = l
+        ui.mode = SafetyMode.current                 // re-publish so titles redraw in the new language
+        rebuildMenu()
     }
     @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")) }
     @objc private func resetPanel() { panel.resetPosition() }

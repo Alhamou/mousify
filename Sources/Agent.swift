@@ -111,7 +111,7 @@ final class Agent {
         }
         if file != nil { go(); return }
         Mic.requestPermission { [self] ok in
-            if ok { go() } else { ui.show(.error, "ما عندي إذن للمايك. افتح System Settings ← Privacy ← Microphone وفعّل Mousify") }
+            if ok { go() } else { ui.show(.error, L("No microphone access. Open System Settings → Privacy → Microphone and enable Mousify", "ما عندي إذن للمايك. افتح System Settings ← Privacy ← Microphone وفعّل Mousify")) }
         }
     }
 
@@ -129,7 +129,7 @@ final class Agent {
     func submitText(_ text: String) {
         guard checkAccessibility() else { return }
         lastActivity = Date()
-        ui.message = nil; ui.heard = text; ui.phase = .working; ui.status = "لحظة…"
+        ui.message = nil; ui.heard = text; ui.phase = .working; ui.status = L("One moment…", "لحظة…")
         ensureSession()
         guard live != nil else { return }
         work.async { [self] in
@@ -139,7 +139,7 @@ final class Agent {
             if let m {
                 if m.hash != lastSentHash { ctx = m.text + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
             }
-            live?.sendText(ctx + "COMMAND (typed): " + text, turnComplete: true)
+            live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
         }
     }
 
@@ -148,7 +148,7 @@ final class Agent {
         cancelled = true
         if let a = ui.approval { a.decide(false) }
         cursor.waitRing(at: nil)
-        ui.show(.info, "وقّفت", seconds: 1.5)
+        ui.show(.info, L("Stopped", "وقّفت"), seconds: 1.5)
         closeSession()
         work.async { [self] in
             let wasActive = taskActive
@@ -172,7 +172,7 @@ final class Agent {
         Engine.current = e; ui.engine = e
         Log.d("engine → \(e.rawValue) (\(e.model))")
         if taskActiveOnMain { stopTask() } else { closeSession(); if listening { ensureSession() } }
-        ui.show(.info, "المحرك: \(e.title)", seconds: 2)
+        ui.show(.info, L("Engine: ", "المحرك: ") + e.title, seconds: 2)
     }
     private var taskActiveOnMain: Bool { ui.phase == .working || ui.phase == .approval }
 
@@ -180,7 +180,7 @@ final class Agent {
         if AXIsProcessTrusted() { return true }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
-        ui.show(.error, "لازم تعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security ← Accessibility، وبعدين جرّب")
+        ui.show(.error, L("Mousify needs Accessibility access: System Settings → Privacy & Security → Accessibility, then try again", "لازم تعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security ← Accessibility، وبعدين جرّب"))
         return false
     }
 
@@ -191,7 +191,7 @@ final class Agent {
         let engine = Engine.current
         let keyName = engine == .gpt ? "OPENAI_API_KEY" : "GEMINI_API_KEY"
         guard let key = engine == .gpt ? Config.openAIKey() : Config.apiKey() else {
-            ui.show(.error, "ما لقيت \(keyName) (لا بالبيئة ولا بـ ~/.zprofile)"); ui.phase = .idle; return
+            ui.show(.error, L("No \(keyName) found (environment or ~/.zprofile)", "ما لقيت \(keyName) (لا بالبيئة ولا بـ ~/.zprofile)")); ui.phase = .idle; return
         }
         let s: ModelSession
         switch engine { case .live: s = LiveSession(); case .flash: s = FlashSession(); case .gpt: s = GPTSession() }
@@ -271,11 +271,11 @@ final class Agent {
         let normal = reason.contains("goAway") || reason.contains(" 1000")
         if !normal {
             failures = failures.filter { Date().timeIntervalSince($0) < 30 } + [Date()]
-            let msg = reason.contains("1007") || reason.contains("1008") ? "Gemini رفض الجلسة: \(reason.prefix(120))" : "انقطع الاتصال بـ Gemini"
+            let msg = reason.contains("1007") || reason.contains("1008") ? L("The model refused the session: ", "النموذج رفض الجلسة: ") + reason.prefix(120) : L("Connection to the model dropped", "انقطع الاتصال بالنموذج")
             ui.show(.error, msg)
         }
         if listening {
-            if failures.count >= 3 { stopListening(); ui.show(.error, "الاتصال عم ينقطع. جرّب بعد شوي"); return }
+            if failures.count >= 3 { stopListening(); ui.show(.error, L("The connection keeps dropping. Try again later", "الاتصال عم ينقطع. جرّب بعد شوي")); return }
             ensureSession()
         } else if ui.phase != .idle {
             ui.phase = .idle
@@ -291,7 +291,7 @@ final class Agent {
             work.async { [self] in if !taskActive { refreshMap(send: true) } }
         } else if ui.phase == .hearing {
             Log.d("heard: \(ui.heard)")
-            ui.phase = .working; ui.status = "لحظة…"
+            ui.phase = .working; ui.status = L("One moment…", "لحظة…")
         }
     }
 
@@ -364,7 +364,7 @@ final class Agent {
             "with function calls: answer for a question, actions for a command, done if nothing is needed.)"
         if taskActive {
             if steps == 0 && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); return }
-            if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, "ما طلع معي جواب، جرّب تقولها بطريقة تانية", seconds: 4) } }
+            if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) } }
             endTask(finishedByModel ? "done" : "turn complete")
         } else {
             DispatchQueue.main.async { [self] in
@@ -373,7 +373,7 @@ final class Agent {
                     voiceNudged = true; Log.d("  (no function call: nudging once)")
                     live?.sendText(nudge, turnComplete: true); return
                 }
-                if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, "ما طلع معي جواب، جرّب تقولها بطريقة تانية", seconds: 4) }
+                if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) }
                 if ui.phase == .working || ui.phase == .hearing { ui.phase = listening ? .listening : .idle; ui.heard = "" }
                 closeSession(); ensureSession()
             }
@@ -412,7 +412,7 @@ final class Agent {
             steps += 1
             if steps > Config.maxSteps {                // runaway model: end the task here
                 Log.d("  step limit reached"); terminal = true; lastResult = "stopped: too many steps"
-                DispatchQueue.main.async { self.ui.show(.error, "وقفت: الطلب أخد خطوات كتير. جرّب تقسمه") }
+                DispatchQueue.main.async { self.ui.show(.error, L("Stopped: too many steps. Try splitting the request", "وقفت: الطلب أخد خطوات كتير. جرّب تقسمه")) }
                 continue
             }
             if intent.isEmpty, let i = c.args["intent"] as? String, !i.isEmpty { intent = i; Log.d("  💡 \(i)") }
@@ -492,14 +492,14 @@ final class Agent {
 
         case "read_page":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no window"], .none) }
-            status("عم اقرا الصفحة")
+            status(L("Reading the page", "عم اقرا الصفحة"))
             let t = Screen.readPage(app)
             Log.d("  read_page: \(t.count) chars")
             return (["page": t], .none)
 
         case "open_app":
             let name = a["name"] as? String ?? ""
-            status("عم افتح \(name)")
+            status(L("Opening ", "عم افتح ") + name)
             let (r, _) = Actions.openApp(name)
             return (["result": r], .app)
 
@@ -507,8 +507,8 @@ final class Agent {
             guard let m = map, let it = resolve(a, in: m) else { return (["error": "no element with that id/label on the current screen"], .none) }
             let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
             let risk = Safety.risk(of: it.label)
-            if !gate(risk, "بدي اكبس «\(short(it.label))»", app: m.app, at: it.center) { return declined() }
-            status("عم اكبس «\(short(it.label, 28))»")
+            if !gate(risk, L("Click “\(short(it.label))”", "بدي اكبس «\(short(it.label))»"), app: m.app, at: it.center) { return declined() }
+            status(L("Clicking “\(short(it.label, 28))”", "عم اكبس «\(short(it.label, 28))»"))
             point(at: it.center)
             Actions.activate(m.app)
             let how = Actions.click(it, double: double, right: right)
@@ -524,10 +524,10 @@ final class Agent {
             if Safety.looksSecret(label) { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
             let risk = Safety.risk(typing: text, into: label, submit: submit)
             if let app = m?.app ?? Screen.targetApp(),
-               !gate(risk, "بدي اكتب «\(short(text))»" + (submit ? " واكبس Enter" : ""), app: app, at: it?.center) {
+               !gate(risk, L("Type “\(short(text))”", "بدي اكتب «\(short(text))»") + (submit ? L(" and press Enter", " واكبس Enter") : ""), app: app, at: it?.center) {
                 return declined()
             }
-            status("عم اكتب")
+            status(L("Typing", "عم اكتب"))
             if let it { point(at: it.center) }
             if let app = m?.app ?? Screen.targetApp() { Actions.activate(app) }
             let r = Actions.type(text, into: it, submit: submit)
@@ -536,7 +536,7 @@ final class Agent {
         case "press_keys":
             let combo = a["combo"] as? String ?? ""
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
-            if !gate(Safety.risk(keys: combo, focused: focusedLabel(map)), "بدي اكبس \(combo)", app: app, at: nil) {
+            if !gate(Safety.risk(keys: combo, focused: focusedLabel(map)), L("Press ", "بدي اكبس ") + combo, app: app, at: nil) {
                 return declined()
             }
             status("⌨︎ \(combo)")
@@ -548,21 +548,21 @@ final class Agent {
 
         case "wait":
             let secs = min(5, max(0.3, (a["seconds"] as? Double) ?? Double(a["seconds"] as? Int ?? 1)))
-            status("لحظة…")
+            status(L("One moment…", "لحظة…"))
             usleep(useconds_t(secs * 1_000_000))
             return (["result": "waited \(secs) s"], .light)
 
         case "scroll":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
             let d = a["direction"] as? String ?? "down"
-            status(d == "up" || d == "top" ? "سكرول لفوق" : "سكرول لتحت")
+            status(d == "up" || d == "top" ? L("Scrolling up", "سكرول لفوق") : L("Scrolling down", "سكرول لتحت"))
             Actions.activate(app)
             return (["result": Actions.scroll(app, d)], .light)
 
         case "scroll_to":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
             let t = a["text"] as? String ?? ""
-            status("عم دوّر بالصفحة")
+            status(L("Searching the page", "عم دوّر بالصفحة"))
             let (r, p) = Actions.scrollTo(app, t)
             if let p { point(at: p, click: false) }
             return (r.hasPrefix("text not found") ? ["error": r] : ["result": r], .light)
@@ -607,7 +607,7 @@ final class Agent {
         if cancelled { return (["error": "stopped by the user"], .none) }    // Stop pressed: stopTask handles the rest
         userDeclined = true
         lastResult = "the user declined the action, task stopped"
-        DispatchQueue.main.async { self.ui.show(.info, "تمام، ما عملت شي", seconds: 2) }
+        DispatchQueue.main.async { self.ui.show(.info, L("OK, I didn't do anything", "تمام، ما عملت شي"), seconds: 2) }
         return (["error": "the user declined"], .none)
     }
 
@@ -627,7 +627,7 @@ final class Agent {
         if let auto = Config.env["MOUSIFY_AUTO_APPROVE"] {          // tests only: answer the approval automatically after 2 s
             DispatchQueue.main.async { [self] in
                 ui.phase = .approval
-                ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · وضع \(mode.title)") { _ in }
+                ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · \(L("mode", "وضع")) \(mode.title)") { _ in }
                 if let p { cursor.move(to: p); cursor.waitRing(at: p) }
             }
             usleep(2_000_000)
@@ -640,7 +640,7 @@ final class Agent {
         DispatchQueue.main.async { [self] in
             if let p { cursor.move(to: p); cursor.waitRing(at: p) }
             ui.phase = .approval
-            ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · وضع \(mode.title)") { [weak self] yes in
+            ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · \(L("mode", "وضع")) \(mode.title)") { [weak self] yes in
                 guard let self, self.ui.approval != nil else { return }
                 ok = yes
                 self.ui.approval = nil

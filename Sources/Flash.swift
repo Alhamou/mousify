@@ -25,6 +25,22 @@ protocol ModelSession: AnyObject {
 
 extension LiveSession: ModelSession {}
 
+/// UI language: English by default, Arabic as the second option. Model answers follow the language the user speaks.
+enum Lang: String, CaseIterable {
+    case en, ar
+    static var current: Lang {
+        get {
+            if let l = Config.env["MOUSIFY_LANG"].flatMap(Lang.init(rawValue:)) { return l }
+            return UserDefaults.standard.string(forKey: "lang").flatMap(Lang.init(rawValue:)) ?? .en
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "lang") }
+    }
+    var title: String { self == .en ? "English" : "العربية" }
+}
+
+/// Pick the English or Arabic text for the current UI language.
+func L(_ en: String, _ ar: String) -> String { Lang.current == .ar ? ar : en }
+
 enum Engine: String, CaseIterable {
     case live, flash, gpt
     static var current: Engine {
@@ -35,13 +51,17 @@ enum Engine: String, CaseIterable {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "engine") }
     }
     var title: String {
-        switch self { case .live: return "سريع (Live)"; case .flash: return "ذكي (Flash)"; case .gpt: return "GPT (Realtime mini)" }
+        switch self {
+        case .live: return L("Fast (Live)", "سريع (Live)")
+        case .flash: return L("Smart (Flash)", "ذكي (Flash)")
+        case .gpt: return "GPT (Realtime mini)"
+        }
     }
     var detail: String {
         switch self {
-        case .live: return "أسرع رد، بدون تفكير"
-        case .flash: return "بيفكّر قبل ما ينفّذ، أبطأ شوي"
-        case .gpt: return "OpenAI، سريع، بدو OPENAI_API_KEY"
+        case .live: return L("quickest replies, no thinking", "أسرع رد، بدون تفكير")
+        case .flash: return L("thinks before acting, a bit slower", "بيفكّر قبل ما ينفّذ، أبطأ شوي")
+        case .gpt: return L("OpenAI, fast, needs OPENAI_API_KEY", "OpenAI، سريع، بدو OPENAI_API_KEY")
         }
     }
     var model: String {
