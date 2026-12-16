@@ -89,6 +89,13 @@ enum Prompt {
     - At the end: if the user asked something or must know the result, call answer; otherwise call done. answer and ask \
     already end the task: never call done after them.
 
+    SCREEN ITEMS: `img "photo WxH · caption"` is a picture without alt text, named after the caption next to it; click it to \
+    open it. `btn "icon"` / `btn "icon:zoom-in"` is an icon-only button (the name, when present, comes from its CSS class). \
+    For unnamed icons use position and context: in an image viewer the toolbar is usually zoom out (−) then zoom in (+) \
+    left to right (mirrored on right-to-left pages), close (×) in a corner. Press ONE unnamed icon per turn (never two \
+    in the same turn), then check the new SCREEN: zooming changes the photo's WxH (bigger = zoomed in). If it was the \
+    wrong one, press the other one twice (once to undo, once for the request). Don't claim a limit you didn't see.
+
     ANSWER/ASK TEXT (shown in a small panel with a big font, no scrolling):
     - Same language as the user's current request (English in → English out). For Arabic write like a Syrian talking (e.g. "شغّلتها"، "ما لقيت"، "هي أرخص وحدة"), never \
     formal Arabic like "تم تشغيل". Extremely short: one line is best, max 3 lines; or up \

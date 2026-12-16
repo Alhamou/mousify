@@ -96,6 +96,18 @@ enum Screen {
     ]
     static let pressable: Set<String> = ["btn", "link", "check", "radio", "select", "menu", "tab", "mbar", "mitem", "toggle", "combo"]
     static let maxItems = 320
+    /// Unnamed icons whose effect we saw (zoom in / zoom out), per app and position; shown as their name next time.
+    static var learned: [(pid: pid_t, at: CGPoint, name: String)] = []
+    static let learnedLock = NSLock()
+    static func learn(_ app: NSRunningApplication, at p: CGPoint, name: String) {
+        learnedLock.lock(); defer { learnedLock.unlock() }
+        learned.removeAll { $0.pid == app.processIdentifier && hypot($0.at.x - p.x, $0.at.y - p.y) < 12 }
+        learned.append((app.processIdentifier, p, name)); if learned.count > 40 { learned.removeFirst() }
+    }
+    static func learnedName(_ pid: pid_t, _ p: CGPoint) -> String? {
+        learnedLock.lock(); defer { learnedLock.unlock() }
+        return learned.last { $0.pid == pid && hypot($0.at.x - p.x, $0.at.y - p.y) < 12 }?.name
+    }
 
     static func build(_ app: NSRunningApplication) -> ScreenMap {
         let t0 = Date()
@@ -118,13 +130,19 @@ enum Screen {
                 let val = String(((rawVal as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(70))
                 var label = name.isEmpty ? val : (val.isEmpty || val == name ? name : "\(name)=\(val)")
                 if short == "check" || short == "radio", let n = rawVal as? NSNumber { label += n.intValue == 1 ? " [on]" : " [off]" }
+                // icon-only web buttons: name them from the icon's CSS classes (lucide-zoom-in, fa-plus, …)
+                if label.isEmpty, short == "btn" || short == "link" {
+                    label = "icon" + ((iconName(e) ?? learnedName(app.processIdentifier, CGPoint(x: r.midX, y: r.midY))).map { ":" + $0 } ?? "")
+                }
                 label = label.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'")
-                let unlabeledOK = !["text", "img", "row", "cell", "h", "mitem"].contains(short)
+                // photos without alt text still matter (documents, galleries): keep the big ones
+                let bigImage = short == "img" && r.width >= 48 && r.height >= 48
+                let unlabeledOK = !["text", "img", "row", "cell", "h", "mitem"].contains(short) || bigImage
                 // skip repeats: same label nearby, or plain text already contained in a neighbour's label.
                 // When a caption and its control share a label ("Username" text + field), keep the control.
                 let passive: Set<String> = ["text", "img", "h"]
                 var dup = false
-                if let j = items.indices.suffix(4).last(where: {
+                if !label.isEmpty, !label.hasPrefix("icon"), let j = items.indices.suffix(4).last(where: {
                     items[$0].label == label && abs(items[$0].rect.midY - r.midY) < 40 && abs(items[$0].rect.midX - r.midX) < 160 }) {
                     dup = true
                     if !passive.contains(short), passive.contains(items[j].role) {
@@ -162,10 +180,49 @@ enum Screen {
             }
         }
         if let mb = AX.attr(ax, kAXMenuBarAttribute) { walk(mb as! AXUIElement, 0, screens) }
+        // unlabeled photos: name them after the caption right above (or below) them, and give their size
+        for (i, it) in items.enumerated() where it.role == "img" && it.label.isEmpty {
+            let cap = items.filter { c in
+                (c.role == "text" || c.role == "h") && !c.label.isEmpty && c.rect.maxX > it.rect.minX && c.rect.minX < it.rect.maxX
+                    && ((it.rect.minY - c.rect.maxY) > -4 && (it.rect.minY - c.rect.maxY) < 70
+                        || (c.rect.minY - it.rect.maxY) > -4 && (c.rect.minY - it.rect.maxY) < 40)
+            }.min { abs($0.rect.midY - it.rect.midY) < abs($1.rect.midY - it.rect.midY) }
+            let label = "photo \(Int(it.rect.width))x\(Int(it.rect.height))" + (cap.map { " · \($0.label.prefix(40))" } ?? "")
+            items[i] = Item(id: it.id, role: it.role, label: label, rect: it.rect, el: it.el)
+        }
         if items.count >= maxItems { header += " (truncated)" }
         if let f = focusedId { header += " focus=\(f)" }
         let body = items.map { "\($0.id) \($0.role) \"\($0.label)\" @\(Int($0.rect.midX)),\(Int($0.rect.midY))" }.joined(separator: "\n")
         return ScreenMap(app: app, items: items, text: header + "\n" + body, buildMs: Int(Date().timeIntervalSince(t0) * 1000), url: pageURL)
+    }
+
+    /// A readable name for an icon-only control, from the CSS classes of it and its first few descendants
+    /// (web pages only: AXDOMClassList). "lucide lucide-zoom-in" → "zoom-in", "fa-solid fa-plus" → "plus".
+    static func iconName(_ e: AXUIElement) -> String? {
+        let prefixes = ["lucide-", "fa-", "bi-", "icon-", "mdi-", "ri-", "tabler-", "heroicon-", "ph-", "feather-", "glyphicon-", "material-icons-"]
+        let skip: Set<String> = ["solid", "regular", "light", "lg", "sm", "xs", "xl", "2x", "fw", "icon", "outline", "filled"]
+        var queue: [(AXUIElement, Int)] = [(e, 0)]; var seen = 0
+        while let (n, d) = queue.first, seen < 12 {
+            queue.removeFirst(); seen += 1
+            for c in (AX.attr(n, "AXDOMClassList") as? [String]) ?? [] {
+                let low = c.lowercased()
+                if let p = prefixes.first(where: { low.hasPrefix($0) }) {
+                    let name = String(low.dropFirst(p.count))
+                    if !name.isEmpty, !skip.contains(name) { return name }
+                }
+            }
+            if let id = AX.str(n, "AXDOMIdentifier"), id.count < 30 { return id }
+            // plain class names that say what the control does ("x", "close-btn", "zoomIn", "next")
+            let words = ["zoom", "plus", "minus", "close", "delete", "remove", "add", "edit", "next", "prev", "back", "left", "right",
+                         "up", "down", "download", "upload", "search", "menu", "more", "rotate", "reset", "fullscreen", "play", "pause", "copy", "share", "send", "save", "x"]
+            for c in (AX.attr(n, "AXDOMClassList") as? [String]) ?? [] where c.count <= 24 && !c.contains(":") {
+                let low = c.lowercased()
+                if low == "x" { return "close" }
+                if words.contains(where: { $0 != "x" && low.contains($0) }) { return low }
+            }
+            if d < 3 { for k in AX.kids(n) { queue.append((k, d + 1)) } }
+        }
+        return nil
     }
 
     /// After a click/Enter in a browser: wait for navigation to start and the page to finish loading (max ~6 s).

@@ -33,6 +33,7 @@ final class Agent {
 
     // task state: work queue
     private var map: ScreenMap?
+    private var lastClicked: Item?             // work queue: for learning what an unnamed icon does
     private var lastSentHash: Int?
     private var taskActive = false
     private var steps = 0
@@ -398,6 +399,7 @@ final class Agent {
     // MARK: - function calls (work)
 
     private func handle(_ calls: [LiveSession.Call], gen: Int) {
+        lastClicked = nil
         guard gen == sessionGen else { Log.d("  (ignored \(calls.count) call(s) from a finished session)"); return }
         if !taskActive { beginTask() }
         var responses: [[String: Any]] = []
@@ -435,10 +437,29 @@ final class Agent {
         }
         if settle != .none, !cancelled, !responses.isEmpty {
             let before = lastSentHash
+            let oldPhotos = (map?.items ?? []).filter { $0.role == "img" && $0.label.hasPrefix("photo ") }
             let m = settledMap(settle, previous: before)
             var last = responses.removeLast()
             var r = last["response"] as? [String: Any] ?? [:]
             if let m, m.hash != before { r["screen"] = m.text; lastSentHash = m.hash } else { r["screen"] = "unchanged" }
+            // say plainly when a photo got bigger or smaller (zoom buttons often have no name)
+            if let m {
+                let notes: [String] = m.items.compactMap { n in
+                    guard n.role == "img", n.label.hasPrefix("photo "),
+                          let o = oldPhotos.min(by: { hypot($0.center.x - n.center.x, $0.center.y - n.center.y) < hypot($1.center.x - n.center.x, $1.center.y - n.center.y) }),
+                          hypot(o.center.x - n.center.x, o.center.y - n.center.y) < 40 else { return nil }
+                    let a0 = o.rect.width * o.rect.height, a1 = n.rect.width * n.rect.height
+                    guard a0 > 0, abs(a1 - a0) / a0 > 0.05 else { return nil }
+                    return "photo \(n.id) got \(a1 > a0 ? "BIGGER (zoomed in)" : "SMALLER (zoomed out)"): \(Int(o.rect.width))x\(Int(o.rect.height)) → \(Int(n.rect.width))x\(Int(n.rect.height))"
+                }
+                if !notes.isEmpty {
+                    r["change"] = notes.joined(separator: "; "); Log.d("  📐 " + notes.joined(separator: "; "))
+                    // the icon just pressed did that: remember it, so it shows as icon:zoom-in / icon:zoom-out next time
+                    if notes.count == 1, let it = lastClicked, it.label == "icon" {
+                        Screen.learn(m.app, at: it.center, name: notes[0].contains("BIGGER") ? "zoom-in" : "zoom-out")
+                    }
+                }
+            }
             Log.d("  screen after: \(m.map { $0.hash != before ? "changed, \($0.items.count) items, \($0.text.count / 4) tok" : "unchanged" } ?? "none")")
             last["response"] = r
             responses.append(last)
@@ -512,6 +533,7 @@ final class Agent {
             point(at: it.center)
             Actions.activate(m.app)
             let how = Actions.click(it, double: double, right: right)
+            lastClicked = it
             return (["result": "\(how) \(it.role) \"\(it.label)\""], it.role == "link" || double ? .nav : .light)
 
         case "type_text":
@@ -668,7 +690,7 @@ final class Agent {
         let want = "\(raw)".lowercased().trimmingCharacters(in: .whitespaces)
         if want.isEmpty { return byId }
         func matches(_ it: Item) -> Bool { let l = it.label.lowercased(); return l == want || l.hasPrefix(want + "=") || l.hasPrefix(want + " [") }
-        if let it = byId, matches(it) { return it }
+        if let it = byId, matches(it) || it.label.lowercased().contains(want) { return it }
         let fixed = m.items.first(where: matches)
             ?? byId.flatMap { $0.label.lowercased().contains(want) ? $0 : nil }
             ?? m.items.first { $0.label.lowercased().contains(want) }

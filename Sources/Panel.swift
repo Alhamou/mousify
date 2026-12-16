@@ -19,6 +19,7 @@ final class UIModel: ObservableObject {
     @Published var engine: Engine = Engine.current
     @Published var lang: Lang = Lang.current
     var onEngine: ((Engine) -> Void)?
+    var onDrag: ((Bool) -> Void)?             // true while the user drags the panel, false when they let go
     @Published var device = ""
     @Published var approval: Approval?
 
@@ -67,6 +68,10 @@ struct PanelView: View {
             else if !m.heard.isEmpty && [.hearing, .working].contains(m.phase) { heardLine.environment(\.layoutDirection, UIModel.isArabic(m.heard) ? .rightToLeft : .leftToRight) }
         }
         .padding(.top, 6).padding(.bottom, 18).padding(.horizontal, 18)   // room for shadows
+        // drag anywhere on the panel (not on its buttons) to move it; the window follows the real mouse position
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { _ in m.onDrag?(true) }
+            .onEnded { _ in m.onDrag?(false) })
         .environment(\.layoutDirection, m.lang == .ar ? .rightToLeft : .leftToRight)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: m.message)
         .animation(.spring(response: 0.32, dampingFraction: 0.86), value: m.typing)
@@ -327,8 +332,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.contentView = host
-        panel.isMovableByWindowBackground = true
         super.init()
+        model.onDrag = { [weak self] dragging in self?.drag(dragging) }
         panel.delegate = self
         observer = model.objectWillChange.sink { [weak self] _ in      // coalesce: one layout per burst of changes
             guard let self, !self.layoutQueued else { return }
@@ -354,6 +359,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func resetPosition() { anchor = nil; layout() }
+
+    private var dragStart: (mouse: CGPoint, origin: CGPoint)?
+    private func drag(_ dragging: Bool) {
+        guard dragging else { dragStart = nil; return }
+        let mouse = NSEvent.mouseLocation
+        guard let st = dragStart else { dragStart = (mouse, panel.frame.origin); return }
+        let o = CGPoint(x: st.origin.x + mouse.x - st.mouse.x, y: st.origin.y + mouse.y - st.mouse.y)
+        panel.setFrameOrigin(o)                     // windowDidMove saves the new anchor
+    }
 
     /// The panel takes the keyboard only while the text field is open. Giving it back must really release key
     /// status, or Mousify's own keystrokes (cmd+v, return…) would land in the panel instead of the target app.
