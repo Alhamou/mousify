@@ -62,6 +62,7 @@ final class Agent {
     private var lastResult = ""                // work: what the model showed at the end of the task
     private var trace: [String] = []           // work: the actions of the running task, in plain words
     private var intent = ""                    // work: the model's own reading of the request (first `intent` arg)
+    private var typedInto: [Int: Int] = [:]    // work: values typed per field id in the running task (guessing guard)
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -309,7 +310,7 @@ final class Agent {
     private func beginTask() {
         if taskActive { return }
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
-        finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false
+        finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -375,6 +376,14 @@ final class Agent {
                     live?.sendText(nudge, turnComplete: true); return
                 }
                 if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) }
+                let heard = ui.heard.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !heard.isEmpty {
+                    let arabic = heard.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) }
+                    var t = "user said: «\(heard.prefix(160))»" + (arabic ? "" : " (speech transcript, may be misheard)")
+                    t += "\n  result: " + (s.isEmpty ? "nothing was done (no action)" : "you replied: \(s.prefix(200))")
+                    memory.append(Memory(at: Date(), text: t, place: ""))
+                    if memory.count > 6 { memory.removeFirst() }
+                }
                 if ui.phase == .working || ui.phase == .hearing { ui.phase = listening ? .listening : .idle; ui.heard = "" }
                 closeSession(); ensureSession()
             }
@@ -524,6 +533,14 @@ final class Agent {
             let (r, _) = Actions.openApp(name)
             return (["result": r], .app)
 
+        case "quit_app":
+            let name = a["name"] as? String ?? ""
+            guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
+            if !gate(Safety.risk(of: "quit"), L("Quit ", "بدي سكّر ") + name, app: app, at: nil) { return declined() }
+            status(L("Quitting ", "عم سكّر ") + name)
+            let r = Actions.quitApp(name)
+            return (r.hasPrefix("no running") || r.hasPrefix("could not") ? ["error": r] : ["result": r], .app)
+
         case "click":
             guard let m = map, let it = resolve(a, in: m) else { return (["error": "no element with that id/label on the current screen"], .none) }
             let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
@@ -553,7 +570,15 @@ final class Agent {
             if let it { point(at: it.center) }
             if let app = m?.app ?? Screen.targetApp() { Actions.activate(app) }
             let r = Actions.type(text, into: it, submit: submit)
-            return (["result": r], submit ? .nav : .light)
+            var out: [String: Any] = ["result": r]
+            if let it {
+                typedInto[it.id, default: 0] += 1
+                if typedInto[it.id]! >= 3 {
+                    out["warning"] = "You have typed \(typedInto[it.id]!) different values into this same field. Stop guessing: " +
+                        "submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user."
+                }
+            }
+            return (out, submit ? .nav : .light)
 
         case "press_keys":
             let combo = a["combo"] as? String ?? ""
@@ -609,6 +634,7 @@ final class Agent {
             return "typed \(q("text"))" + ((a["label"] as? String).map { " into «\($0.prefix(40))»" } ?? "") + ((a["submit"] as? Bool == true) ? " + Enter" : "")
         case "press_keys": return "keys \(a["combo"] ?? "")"
         case "open_app": return "switched to \(a["name"] ?? "")"
+        case "quit_app": return "quit \(a["name"] ?? "")"
         case "scroll": return "scrolled \(a["direction"] ?? "")"
         case "scroll_to": return "showed \(q("text"))"
         case "read_page": return "read the page"
@@ -695,7 +721,13 @@ final class Agent {
             ?? byId.flatMap { $0.label.lowercased().contains(want) ? $0 : nil }
             ?? m.items.first { $0.label.lowercased().contains(want) }
         if let f = fixed, f.id != byId?.id { Log.d("  🔧 id \(id ?? -1) → \(f.id) (label «\(want)»)") }
-        return fixed ?? byId
+        if let f = fixed { return f }
+        // the id's element has another label and nothing matches: clicking it would hit the wrong control
+        func base(_ l: String) -> Substring { l.lowercased().prefix { $0 != "=" } }
+        // unnamed element, a longer label than the screen's, or a field whose value changed since: trust the id
+        if let it = byId, it.label.isEmpty || want.contains(it.label.lowercased()) || base(it.label) == base(want) { return it }
+        if let it = byId { Log.d("  ✋ id \(it.id) is «\(it.label.prefix(40))», not «\(want.prefix(40))»: refused") }
+        return nil
     }
 
     private func focusedLabel(_ m: ScreenMap?) -> String {

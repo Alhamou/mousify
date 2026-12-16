@@ -21,6 +21,18 @@ enum Config {
     /// Silence (ms) after which Gemini decides you finished speaking.
     static var silenceMs: Int { Int(env["MOUSIFY_SILENCE_MS"] ?? "") ?? 850 }
     /// Stop listening after this long with no speech and no running task.
+    /// Words the speech transcript should expect (Gemini Live `customVocabulary`): app names and the Syrian verbs
+    /// people use with a computer. Without it short Arabic commands often come back as Spanish or Hindi gibberish.
+    /// MOUSIFY_VOCAB=0 turns it off.
+    static var vocabulary: [String] {
+        if env["MOUSIFY_VOCAB"] == "0" { return [] }
+        return ["Mousify", "Safari", "Chrome", "Google Chrome", "Finder", "Gmail", "YouTube", "Facebook", "WhatsApp",
+                "Telegram", "Notes", "Calculator", "System Settings", "Desktop", "Downloads", "Screenshot", "Claude", "ChatGPT",
+                "سكّر", "سكّرها", "افتح", "افتحها", "فوت", "طلاع", "ارجع", "رجّع", "كبّس", "اضغط", "دوّر", "فتّش", "نزّل",
+                "طلّع", "كبّر", "صغّر", "وريني", "فرجيني", "اعرضلي", "قلي", "شو", "قديش", "وين", "مين", "هاد", "هي", "هلق",
+                "خلص", "خلاص", "وقّف", "كمان", "التانية", "اللي بعدها", "اللي قبلها", "سطح المكتب", "التنزيلات", "الإعدادات",
+                "المتصفح", "كروم", "سفاري", "فيسبوك", "يوتيوب", "واتساب", "جيميل", "موافقة", "إرسال", "حذف"]
+    }
     static let idleTimeout: TimeInterval = 45
     static let maxSteps = 25
 

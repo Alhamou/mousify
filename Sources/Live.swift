@@ -38,7 +38,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
                 ?? ["responseModalities": ["AUDIO"]],
             "systemInstruction": ["parts": [["text": system]]],
             "tools": tools,
-            "inputAudioTranscription": [:],
+            "inputAudioTranscription": (Config.vocabulary.isEmpty ? [:] : ["customVocabulary": Config.vocabulary]) as [String: Any],
             "outputAudioTranscription": [:],
             "realtimeInputConfig": ["automaticActivityDetection": ["silenceDurationMs": Config.silenceMs, "prefixPaddingMs": 120],
                                     "turnCoverage": "TURN_INCLUDES_ONLY_ACTIVITY"],
