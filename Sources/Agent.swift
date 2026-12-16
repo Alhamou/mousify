@@ -13,8 +13,8 @@ final class Agent {
     private let work = DispatchQueue(label: "sawt.work", qos: .userInitiated)
 
     private let liveLock = NSLock()
-    private var _live: LiveSession?
-    private var live: LiveSession? {
+    private var _live: ModelSession?
+    private var live: ModelSession? {
         get { liveLock.lock(); defer { liveLock.unlock() }; return _live }
         set { liveLock.lock(); _live = newValue; liveLock.unlock() }
     }
@@ -76,6 +76,7 @@ final class Agent {
         }
         ui.onMic = { [weak self] in self?.toggleListening() }
         ui.onStop = { [weak self] in self?.stopTask() }
+        ui.onEngine = { [weak self] e in self?.setEngine(e) }
         ui.onSubmitText = { [weak self] t in self?.submitText(t) }
         ui.onTypingChanged = { [weak self] on in self?.panel.focusForTyping(on) }
         ui.device = ""
@@ -163,6 +164,16 @@ final class Agent {
         bargeArmed = false; barge = ""
     }
 
+    /// Switch between the fast (Live) and smart (Flash) engine; takes effect with a fresh session right away.
+    func setEngine(_ e: Engine) {
+        guard e != Engine.current || ui.engine != e else { return }
+        Engine.current = e; ui.engine = e
+        Log.d("engine → \(e.rawValue) (\(e.model))")
+        if taskActiveOnMain { stopTask() } else { closeSession(); if listening { ensureSession() } }
+        ui.show(.info, "المحرك: \(e.title)", seconds: 2)
+    }
+    private var taskActiveOnMain: Bool { ui.phase == .working || ui.phase == .approval }
+
     private func checkAccessibility() -> Bool {
         if AXIsProcessTrusted() { return true }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -175,17 +186,20 @@ final class Agent {
 
     private func ensureSession() {
         if let l = live, !l.closed { return }
-        guard let key = Config.apiKey() else {
-            ui.show(.error, "ما لقيت GEMINI_API_KEY (لا بالبيئة ولا بـ ~/.zprofile)"); ui.phase = .idle; return
+        let engine = Engine.current
+        let keyName = engine == .gpt ? "OPENAI_API_KEY" : "GEMINI_API_KEY"
+        guard let key = engine == .gpt ? Config.openAIKey() : Config.apiKey() else {
+            ui.show(.error, "ما لقيت \(keyName) (لا بالبيئة ولا بـ ~/.zprofile)"); ui.phase = .idle; return
         }
-        let s = LiveSession()
+        let s: ModelSession
+        switch engine { case .live: s = LiveSession(); case .flash: s = FlashSession(); case .gpt: s = GPTSession() }
         sessionGen += 1
         let gen = sessionGen
         let t0 = Date()
         live = s
         s.onReady = { [weak self] in DispatchQueue.main.async {
             guard let self, gen == self.sessionGen else { return }
-            Log.d("live: ready in \(Int(Date().timeIntervalSince(t0) * 1000)) ms (\(Config.model))")
+            Log.d("\(engine.rawValue): ready in \(Int(Date().timeIntervalSince(t0) * 1000)) ms (\(engine.model))")
             if self.ui.phase == .connecting { self.ui.phase = .listening }
         } }
         s.onVoice = { [weak self] start in DispatchQueue.main.async { self?.voice(start, gen) } }
@@ -216,7 +230,8 @@ final class Agent {
         s.onUsage = { [weak self] p, r in self?.work.async { self?.tokensIn += p; Log.d("  usage: prompt \(p) · response \(r)") } }
         s.onCancelled = { ids in Log.d("live: tool calls cancelled \(ids)") }
         s.onClosed = { [weak self] why in DispatchQueue.main.async { self?.sessionClosed(why, gen) } }
-        s.connect(apiKey: key, system: Prompt.system, tools: Prompt.tools)
+        if engine == .flash { s.connect(apiKey: key, system: Prompt.system + Prompt.flashNote, tools: Prompt.flashTools) }
+        else { s.connect(apiKey: key, system: Prompt.system, tools: Prompt.tools) }
         // each command gets a fresh session; carry a short memory of the last commands for follow-ups
         memory.removeAll { Date().timeIntervalSince($0.at) > 30 * 60 }
         let note: String? = memory.isEmpty ? nil : "MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n"

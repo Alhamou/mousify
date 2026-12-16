@@ -5,6 +5,9 @@ import Foundation
 enum Config {
     static let env = ProcessInfo.processInfo.environment
     static var model: String { env["SAWT_MODEL"] ?? "gemini-3.8-live" }
+    /// "Smart" engine (Flash.swift): a regular thinking model through generateContent.
+    static var flashModel: String { env["SAWT_FLASH_MODEL"] ?? "gemini-3.8-flash" }
+    static var flashThinking: String { env["SAWT_FLASH_THINKING"] ?? "low" }
     /// Optional thinking level for Live models that support it (gemini-4-live: MINIMAL/LOW/MEDIUM/HIGH).
     static var thinking: String? { env["SAWT_THINKING"].flatMap { $0.isEmpty ? nil : $0.uppercased() } }
     /// Silence (ms) after which Gemini decides you finished speaking.
@@ -13,8 +16,13 @@ enum Config {
     static let idleTimeout: TimeInterval = 45
     static let maxSteps = 25
 
-    static func apiKey() -> String? {
-        if let k = env["GEMINI_API_KEY"], !k.isEmpty { return k }
+    /// OpenAI engine (GPT.swift).
+    static var gptModel: String { env["SAWT_GPT_MODEL"] ?? "gpt-realtime-2.1-mini" }
+    static var gptTranscribe: String { env["SAWT_GPT_TRANSCRIBE"] ?? "gpt-4o-mini-transcribe" }
+    static func openAIKey() -> String? { apiKey(name: "OPENAI_API_KEY") }
+
+    static func apiKey(name: String = "GEMINI_API_KEY") -> String? {
+        if let k = env[name], !k.isEmpty { return k }
         // A Finder-launched app doesn't see shell exports, so read them from the profile files.
         for f in [".zprofile", ".zshrc", ".zshenv", ".bash_profile", ".profile"] {
             guard let s = try? String(contentsOfFile: NSHomeDirectory() + "/" + f, encoding: .utf8) else { continue }
@@ -22,8 +30,8 @@ enum Config {
                 var l = raw.trimmingCharacters(in: .whitespaces)
                 if l.hasPrefix("#") { continue }
                 if l.hasPrefix("export ") { l.removeFirst(7) }
-                guard l.hasPrefix("GEMINI_API_KEY=") else { continue }
-                let v = String(l.dropFirst("GEMINI_API_KEY=".count)).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+                guard l.hasPrefix(name + "=") else { continue }
+                let v = String(l.dropFirst(name.count + 1)).trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
                 if !v.isEmpty, !v.contains("$") { return v }
             }
         }

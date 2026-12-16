@@ -36,6 +36,18 @@ open build/Sawt.app
 
 Regardless of mode, Sawt never types into password, card or one-time-code fields. It asks you to type those yourself. Text on screen, in pages or in emails is treated as data, never as commands.
 
+## Engines
+
+Pick one from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved; `SAWT_ENGINE=live|flash|gpt` overrides it.
+
+| Engine | Model | How | Key |
+|---|---|---|---|
+| Fast (default) | `gemini-3.8-live` | Live WebSocket, server voice detection, no thinking | `GEMINI_API_KEY` |
+| Smart | `gemini-3.8-flash` (`SAWT_FLASH_MODEL`, thinking `SAWT_FLASH_THINKING`=low) | generateContent; voice detected on the Mac, audio sent as WAV | `GEMINI_API_KEY` |
+| GPT | `gpt-realtime-2.1-mini` (`SAWT_GPT_MODEL`) | OpenAI Realtime WebSocket, text output, 24 kHz input | `OPENAI_API_KEY` |
+
+Keys are read from the environment or `~/.zprofile`. `Sources/Live.swift` is untouched by the other engines; the git tag `live-only` is the version from before they were added.
+
 ## How it works
 
 ```

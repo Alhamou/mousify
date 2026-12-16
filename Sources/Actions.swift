@@ -118,8 +118,9 @@ enum Actions {
             how = "typed into \(it.role) \"\(it.label)\""
         }
         if !typeKeys(text) { typeUnicode(text) }
-        if submit { _ = press("return") }
-        return how + (submit ? " + Enter" : "")
+        let enter = submit && !text.hasSuffix("=")       // "12*3=" already computes; Enter would repeat it (Calculator)
+        if enter { _ = press("return") }
+        return how + (enter ? " + Enter" : "")
     }
 
     private static func isFocused(_ e: AXUIElement) -> Bool { (AX.attr(e, kAXFocusedAttribute) as? Bool) ?? false }

@@ -19,7 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         agent = Agent(ui: ui, cursor: cursor, panel: panel)
         setupStatusItem()
         setupHotkey()
-        Log.d("Sawt started · model \(Config.model) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
+        Log.d("Sawt started · engine \(Engine.current.rawValue) (\(Engine.current.model)) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
         if !AXIsProcessTrusted() {
             let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(opts)
@@ -92,6 +92,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(mi)
         }
         menu.addItem(.separator())
+        let eh = NSMenuItem(title: "المحرك", action: nil, keyEquivalent: ""); eh.isEnabled = false
+        menu.addItem(eh)
+        for (i, e) in Engine.allCases.enumerated() {
+            let mi = item("\(e.title) — \(e.detail)", #selector(setEngine(_:)))
+            mi.tag = i
+            mi.state = e == Engine.current ? .on : .off
+            menu.addItem(mi)
+        }
+        menu.addItem(.separator())
         menu.addItem(item("رجّع الشريط لمكانه", #selector(resetPanel)))
         menu.addItem(item("افتح السجل", #selector(openLog)))
         menu.addItem(item("اطلع من Sawt", #selector(quit)))
@@ -106,6 +115,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func setMode(_ sender: NSMenuItem) {
         if let m = SafetyMode(rawValue: sender.tag) { SafetyMode.current = m; ui.mode = m }
         rebuildMenu()
+    }
+    @objc private func setEngine(_ sender: NSMenuItem) {
+        agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
     }
     @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Sawt.log")) }
     @objc private func resetPanel() { panel.resetPosition() }

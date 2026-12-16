@@ -16,6 +16,8 @@ final class UIModel: ObservableObject {
     @Published var typing = false
     @Published var typed = ""
     @Published var mode: SafetyMode = SafetyMode.current
+    @Published var engine: Engine = Engine.current
+    var onEngine: ((Engine) -> Void)?
     @Published var device = ""
     @Published var approval: Approval?
 
@@ -120,17 +122,27 @@ struct PanelView: View {
 
     private var modeMenu: some View {
         Menu {
-            ForEach(SafetyMode.allCases, id: \.rawValue) { mode in
-                Button {
-                    m.mode = mode; SafetyMode.current = mode
-                } label: {
-                    Label("\(mode.title) — \(mode.detail)", systemImage: mode == m.mode ? "checkmark" : mode.symbol)
+            Section("وضع الأمان") {
+                ForEach(SafetyMode.allCases, id: \.rawValue) { mode in
+                    Button {
+                        m.mode = mode; SafetyMode.current = mode
+                    } label: {
+                        Label("\(mode.title) — \(mode.detail)", systemImage: mode == m.mode ? "checkmark" : mode.symbol)
+                    }
+                }
+            }
+            Section("المحرك") {
+                ForEach(Engine.allCases, id: \.rawValue) { e in
+                    Button { m.onEngine?(e) } label: {
+                        Label("\(e.title) — \(e.detail)", systemImage: e == m.engine ? "checkmark" : e.symbol)
+                    }
                 }
             }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: m.mode.symbol).font(.system(size: 13, weight: .semibold))
                 Text(m.mode.title).font(.system(size: 12, weight: .semibold))
+                if m.engine != .live { Image(systemName: m.engine.symbol).font(.system(size: 11, weight: .semibold)) }
             }
             .foregroundStyle(modeColor)
         }

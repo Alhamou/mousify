@@ -113,6 +113,31 @@ enum Prompt {
         return d
     }
 
+    /// Smart engine: the request arrives as audio without a transcript, so the model writes down what it heard.
+    static let flashNote = """
+
+    SPOKEN REQUESTS (smart mode): the user's request may arrive as audio. On your first call fill `heard` with the \
+    user's words exactly as spoken, in their language (Arabic script for Arabic). If the audio is only noise, other \
+    people, or not a request, call done.
+    """
+    static var flashTools: [[String: Any]] {
+        tools.map { group in
+            var g = group
+            if let decls = group["functionDeclarations"] as? [[String: Any]] {
+                g["functionDeclarations"] = decls.map { d -> [String: Any] in
+                    var x = d
+                    var params = d["parameters"] as? [String: Any] ?? ["type": "object", "properties": [:], "required": []]
+                    var props = params["properties"] as? [String: Any] ?? [:]
+                    props["heard"] = ["type": "string", "description": "first call of a spoken request only: the user's exact words"]
+                    params["properties"] = props
+                    x["parameters"] = params
+                    return x
+                }
+            }
+            return g
+        }
+    }
+
     static let tools: [[String: Any]] = [["functionDeclarations": [
         fn("click", "Click an element. double=true opens files/folders/icons. right=true opens its context menu.",
            ["id": ["type": "integer"], "label": ["type": "string", "description": "the element's label exactly as on screen"],
