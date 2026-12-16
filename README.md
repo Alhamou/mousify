@@ -1,100 +1,153 @@
-# Sawt (صوت)
+<p align="center"><img src="assets/icon-1024.png" width="160" alt="Mousify icon"></p>
 
-A personal voice agent for macOS. You talk; it reads the screen as text, decides with **Gemini Live**, and acts with the keyboard and the Accessibility API. Your own mouse is never taken over. The model never speaks: answers, questions and approvals appear in a small black panel with large white Arabic text.
+<h1 align="center">Mousify</h1>
 
-## Build and run
+<p align="center"><b>Talk to your Mac. It reads the screen, clicks, types and answers.</b><br>
+A voice agent for macOS. The app is called <b>Sawt</b> (صوت, "voice").</p>
+
+---
+
+You say what you want ("open the latest screenshot on the Desktop", "show me only last day's emails", "what's the cheapest one here?"). Mousify reads the screen as text, lets an LLM decide, and does it with its own on-screen pointer. Your real mouse is never taken over.
+
+It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. It is built and tuned for Arabic (Syrian dialect), and it understands English too.
+
+## Features
+
+- **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
+- **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
+- **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. Typical cost is about 1 cent per command or less.
+- **Three engines** you can switch at any time:
+  - Gemini Live (fast, the default).
+  - Gemini Flash (thinks first).
+  - OpenAI Realtime mini.
+- **Four safety modes.** Choose how often it asks before sensitive actions. It never types into password, card or one-time-code fields, in any mode.
+- **No accounts, no server, no database.** A single Swift app with no dependencies, built with `swiftc`.
+
+## Requirements
+
+- macOS 14 or newer on Apple silicon.
+- Xcode Command Line Tools (`xcode-select --install`).
+- An API key:
+  - [Gemini API key](https://aistudio.google.com/apikey) for the default engines;
+  - and/or an [OpenAI API key](https://platform.openai.com/api-keys) for the GPT engine.
+
+## Install
 
 ```bash
-./build.sh              # → build/Sawt.app (signed with your Apple Development identity, so permissions survive rebuilds)
-./build.sh --install    # also copies it to ~/Applications
-open build/Sawt.app
+git clone https://github.com/Alhamou/mousify.git
+cd mousify
+./build.sh --install          # builds Sawt.app and copies it to ~/Applications
 ```
 
-- The API key comes from `GEMINI_API_KEY`, either in the environment or as `export GEMINI_API_KEY="…"` in `~/.zprofile`, which is read directly.
-- On first run, grant Sawt two permissions:
-  - **Accessibility**: System Settings → Privacy & Security → Accessibility.
-  - **Microphone**: asked automatically the first time it listens.
+Add your key to `~/.zprofile`. The app reads the file directly, so this also works when it's opened from Finder.
+
+```bash
+echo 'export GEMINI_API_KEY="your-key"' >> ~/.zprofile
+echo 'export OPENAI_API_KEY="your-key"' >> ~/.zprofile   # optional, for the GPT engine
+```
+
+Open `~/Applications/Sawt.app` and grant two permissions:
+
+1. **Accessibility:** System Settings → Privacy & Security → Accessibility → enable Sawt.
+2. **Microphone:** asked the first time it listens.
+
+`build.sh` signs with your "Apple Development" identity if you have one, so macOS keeps the permissions across rebuilds. Without one it signs ad hoc, and you may have to grant Accessibility again after each rebuild.
 
 ## Using it
 
-- **Talk:** tap the **right ⌥ (Option)** key on its own, or click the 🎙 in the panel. Speak, then pause and it acts.
-  - It keeps listening for follow-ups.
-  - Tap ⌥ or click 🎙 again to stop listening.
-  - It stops by itself after 45 s of silence.
-- **Type:** ⌨ in the panel, or in the menu-bar menu. Press Enter to send and Esc to close.
-- **Stop a running task:** ■ in the panel, tap right ⌥, or just say "وقف".
-- **Microphone:** always the system default input. When you put AirPods in, it switches to them, and back again when they disconnect.
-- **The panel:** drag it anywhere. To return it to its original spot, use the menu-bar menu → "رجّع الشريط لمكانه".
-- **Safety mode:** set it from the shield in the panel or from the menu-bar menu.
+| Action | How |
+|---|---|
+| Talk | Tap the **right ⌥** key on its own, or click 🎙 in the panel. Speak, then pause. |
+| Stop listening | Tap right ⌥ or 🎙 again. It also stops by itself after 45 s of silence. |
+| Type a command | ⌨ in the panel, or in the menu-bar menu. Enter sends, Esc closes. |
+| Stop a running task | ■ in the panel, tap right ⌥, or say "وقف" / "stop". |
+| Move the panel | Drag it. Menu bar → "رجّع الشريط لمكانه" puts it back. |
+
+The microphone is always the system default input. It follows you to AirPods and back.
+
+### Safety modes
+
+Set from the shield in the panel or from the menu-bar menu.
 
 | Mode | Asks you before |
 |---|---|
-| حذر (careful) | anything a bit sensitive: save, submit, sign in, close/quit, Enter in forms, plus everything below |
-| متوسط (balanced, default) | delete, move, cut, send/post/share, install, sign out, plus everything below |
-| كامل محمي (full + guard) | only destructive or money actions: delete, trash, erase, pay, buy, transfer |
-| كامل (full) | never |
+| Careful (حذر) | anything a bit sensitive: save, submit, sign in, close/quit, Enter in forms, plus everything below |
+| Balanced (متوسط, default) | delete, move, cut, send/post/share, install, sign out, plus everything below |
+| Full + guard (كامل محمي) | only destructive or money actions: delete, trash, erase, pay, buy, transfer |
+| Full (كامل) | never |
 
-Regardless of mode, Sawt never types into password, card or one-time-code fields. It asks you to type those yourself. Text on screen, in pages or in emails is treated as data, never as commands.
+In every mode, text on screen, in web pages and in emails is treated as data, never as commands. It won't read out verification codes or passwords unless you ask for them.
 
-## Engines
+### Engines
 
-Pick one from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved; `SAWT_ENGINE=live|flash|gpt` overrides it.
+Switch from the panel's shield menu or the menu-bar menu (section "المحرك"). The choice is saved. `SAWT_ENGINE=live|flash|gpt` overrides it.
 
-| Engine | Model | How | Key |
+| Engine | Model | How it works | Key |
 |---|---|---|---|
-| Fast (default) | `gemini-3.8-live` | Live WebSocket, server voice detection, no thinking | `GEMINI_API_KEY` |
-| Smart | `gemini-3.8-flash` (`SAWT_FLASH_MODEL`, thinking `SAWT_FLASH_THINKING`=low) | generateContent; voice detected on the Mac, audio sent as WAV | `GEMINI_API_KEY` |
-| GPT | `gpt-realtime-2.1-mini` (`SAWT_GPT_MODEL`) | OpenAI Realtime WebSocket, text output, 24 kHz input | `OPENAI_API_KEY` |
-
-Keys are read from the environment or `~/.zprofile`. `Sources/Live.swift` is untouched by the other engines; the git tag `live-only` is the version from before they were added.
+| Fast (default) | `gemini-3.8-live` | Live WebSocket, server-side voice detection, no thinking. Under 1 s per step. | `GEMINI_API_KEY` |
+| Smart | `gemini-3.8-flash` | Regular API with brief thinking. Speech is detected on the Mac and sent as audio. About 2–3 s per step. | `GEMINI_API_KEY` |
+| GPT | `gpt-realtime-2.1-mini` | OpenAI Realtime WebSocket, text output. Cheapest, but noticeably weaker at multi-step tasks in our tests. | `OPENAI_API_KEY` |
 
 ## How it works
 
 ```
-mic (16 kHz PCM, default device) ──► Gemini Live (gemini-3.8-live, no thinking)
-                                          ▲  speech start → screen map (Accessibility tree as text)
-                                          │  function call ─► Actions (AXPress / paste / keys / AX scroll)
-                                          └── new screen ◄──┘   ghost cursor shows where it acts
+mic (16 kHz) ──► model session (Live / Flash / Realtime)
+                     ▲  on speech: screen map (Accessibility tree as text)
+                     │  function call ──► Actions (AX press / type / keys / scroll)
+                     └── new screen ◄─────┘   ghost pointer shows where it acts
 ```
 
 - **Screen as text.**
-  - Every visible control becomes one line: `id role "label" @x,y`.
-  - A browser page costs about 1–1.5k tokens. A native app costs 200–700 tokens.
-  - `read_page` returns the full page text, including the parts scrolled away. That is how it reads documentation or emails without scrolling.
-- **Actions without your mouse.**
-  - Buttons and links use Accessibility "press".
-  - Typing uses paste, and your clipboard is put back right after.
-  - Scrolling uses the Accessibility scroll bar (Safari and native apps) or PageDown (Chrome). `scroll_to` jumps straight to a sentence.
-  - Only a rare double-click (for example, opening a file in Finder) uses a real click. The pointer returns to where it was in the same instant.
-- **One fresh Live session per command.** This keeps the context, and so the cost, small. The last three commands are carried over, so follow-ups like "افتحه" work.
-- **`finish=true` on an action.** When one action completes the request, the model marks it and isn't called again, so a simple command is a single model turn.
+  - Every visible control is one line.
+  - `read_page` returns the full page text, including the parts scrolled away. That is how it reads docs and emails without scrolling.
+- **Tools:** `click`, `type_text`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_app`, `answer`, `ask`, `done`.
+- **One fresh session per command** keeps the context, and so the cost, small. A short working memory (the last few commands, what was done, where it ended) is carried over for follow-ups.
+- **`finish=true`** on an action ends the task without another model turn, so a simple command is a single round trip.
 
-## Files
+## Privacy
 
-| File | What |
+- What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
+- Nothing else is sent, nothing is stored remotely, and there is no telemetry.
+- A small log is kept at `~/Library/Logs/Sawt.log` and capped at 512 KB.
+
+## Project layout
+
+| Path | What |
 |---|---|
 | `Sources/main.swift` | app, menu-bar item, right-⌥ hotkey, test flags |
-| `Sources/Agent.swift` | the loop: session lifecycle, function calls, safety gate |
+| `Sources/Agent.swift` | the loop: sessions, function calls, memory, safety gate |
 | `Sources/Live.swift` | Gemini Live WebSocket client |
-| `Sources/ScreenMap.swift` | Accessibility → text map, page text, find text, page-load wait |
-| `Sources/Actions.swift` | click / paste-type / keys / scroll / open app |
+| `Sources/Flash.swift` | Gemini Flash client, engine switch, local voice detection |
+| `Sources/GPT.swift` | OpenAI Realtime client |
+| `Sources/ScreenMap.swift` | Accessibility tree → text map, page text, page-load wait |
+| `Sources/Actions.swift` | click, type (key codes or paste), keys, scroll, open app |
 | `Sources/Mic.swift` | microphone that follows the default input device |
 | `Sources/Panel.swift` | the floating panel (SwiftUI) |
-| `Sources/GhostCursor.swift` | Sawt's own pointer: rounded black triangle, white rim, light trail |
-| `Sources/Safety.swift` | 4 modes, risk words (EN/AR), secret-field guard |
+| `Sources/GhostCursor.swift` | the on-screen pointer |
+| `Sources/Safety.swift` | safety modes, risk words (EN/AR), secret-field guard |
 | `Sources/Prompt.swift` | system prompt and tool declarations |
-| `Sources/Config.swift` | model, key lookup, log (`~/Library/Logs/Sawt.log`) |
+| `Sources/Config.swift` | models, key lookup, log |
+| `tools/make-icon.swift` | draws `assets/icon-1024.png` |
 
 ## Debug and test flags
 
 Run the binary directly: `build/Sawt.app/Contents/MacOS/Sawt …`
 
 - `--text "cmd1 || cmd2"`: run typed commands one after another.
-- `--audio file.wav`: feed a 16 kHz mono WAV as the microphone.
+- `--audio file.wav`: use a 16 kHz mono WAV file as the microphone.
+- `--panel-text "cmd"`: go through the real panel typing path.
 - `--exit`: quit when the task ends.
 - `--map` / `--page`: print what the model sees for the front app.
 - Environment variables:
-  - `SAWT_MODEL`: the Live model to use.
-  - `SAWT_SILENCE_MS`: end-of-speech pause, default 700.
+  - `SAWT_ENGINE`, `SAWT_MODEL`, `SAWT_FLASH_MODEL`, `SAWT_GPT_MODEL`: engine and models.
+  - `SAWT_SILENCE_MS`: end-of-speech pause, default 850.
   - `SAWT_TARGET=AppName`: the app to act on.
-  - `SAWT_DEBUG=1`: log mic levels.
+  - `SAWT_DEBUG=1`: verbose log.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep it small: no dependencies, plain `swiftc`. Run a few `--text` commands against a real app before sending a change.
+
+## License
+
+[MIT](LICENSE)

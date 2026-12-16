@@ -9,6 +9,7 @@ if ! out=$(swiftc -O -swift-version 5 -target arm64-apple-macos14 Sources/*.swif
 fi
 test -x "$APP/Contents/MacOS/Sawt"
 cp Info.plist "$APP/Contents/Info.plist"
+cp assets/Sawt.icns "$APP/Contents/Resources/Sawt.icns"
 # Sign with a stable identity so macOS keeps the Accessibility/Microphone permissions across rebuilds.
 ID=$(security find-identity -p codesigning -v | grep -m1 "Apple Development" | awk '{print $2}')
 codesign --force --sign "${ID:--}" --identifier local.sawt.app "$APP" >/dev/null 2>&1

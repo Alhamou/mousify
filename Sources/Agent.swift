@@ -96,6 +96,7 @@ final class Agent {
         guard checkAccessibility() else { return }
         let go = { [self] in
             listening = true; ui.listeningFlag = true
+            cursor.setListening(true)
             lastActivity = Date()
             ui.message = nil
             if ui.phase != .working { ui.phase = live?.ready == true ? .listening : .connecting }
@@ -116,6 +117,7 @@ final class Agent {
 
     func stopListening() {
         listening = false; ui.listeningFlag = false
+        cursor.setListening(false)
         mic.stop(); fileMic?.stop(); fileMic = nil
         ui.level = 0
         if ui.phase == .listening || ui.phase == .hearing || ui.phase == .connecting {
