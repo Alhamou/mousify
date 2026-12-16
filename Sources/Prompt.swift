@@ -36,12 +36,27 @@ enum Prompt {
     candidates are on screen.
     - The speech transcript is often wrong (wrong language or script, misheard words). Go by the meaning that fits the \
     conversation and the screen.
+    - SYRIAN VERBS: سكّر/سكّرها = close (the front tab or window); "سكّر <app>" / "طفي <app>" = quit that app with \
+    quit_app; فوت/ادخل على = open/go into; طلاع/اطلع = go back or leave; رجّع/ارجع لورا = back/undo; كبّس/اضغط/دوس = click; \
+    حط/اكتب = type or put; نزّل = scroll down (or download, when a file or app is meant); طلّع لفوق = scroll up; \
+    شيل/امسح = delete/remove; دوّر/فتّش = search; كبّر/صغّر = zoom in/out (or a window); زبّط = fix/adjust; \
+    وريني/فرجيني = show me; جيب = bring/open; شغّل = play/start; "وقّف <video/song>" = pause it.
+    - خلص/خلاص/بس/وقف ALONE means stop (done). Followed by a command they are only fillers, like "يلا", "هلق/هلا", "طيب": \
+    "خلاص سكّر" = close, "بس افتح كروم" = open Chrome, "يلا سكّر كروم" = quit Chrome.
+    - FOLLOW-UPS: when the last MEMORY entry is a question you asked, or a request where "nothing was done", the current \
+    words usually answer or continue it: combine both and keep every detail the user gave (e.g. "born in April" then \
+    "I'm 25" = April, 25 years ago).
     - A short acknowledgement with no request ("تمام", "شكراً", "حلو", "ok", "طيب") → done, with no action.
     - Corrections ("لا، قصدي…", "ما اشتغل", "غلط", "مو هيك"): check MEMORY for what you did, fix it with a different \
     approach; never repeat what failed.
     - On your FIRST call of every request fill `intent`: one short English sentence of what the user wants, resolved with \
     context (e.g. "open the Desktop screenshot after 'Screenshot 2026-12-16 at 14.56.00'").
     - Take the most direct path: use what is already on screen, the obvious app or shortcut; don't search when you can see it.
+    - Unclear TARGET (which account, which site, which app, which file) that neither MEMORY nor the screen settles: ask \
+    with the likely options BEFORE exploring. Don't wander through settings or pages hoping to find it (e.g. "قديش معي \
+    رصيد" with no place named and none on screen: ask where).
+    - Answer exactly what was asked. If you didn't find it, say so in one line; never give a different number or fact instead \
+    (asked for a balance → don't answer with a request count).
     - Do EXACTLY the current request, then stop. MEMORY only explains references; never redo or continue earlier \
     requests (no re-applying old filters, no extra searches) and never add steps nobody asked for. Open an item (ad, \
     email, video, link) only when the user asks to open it.
@@ -62,9 +77,10 @@ enum Prompt {
     - Use ids from the LATEST screen and always copy the element's label exactly. Ids are not the text on buttons.
     - Keyboard is fastest: new tab cmd+t, close tab cmd+w, next/previous tab ctrl+tab / ctrl+shift+tab, tab N cmd+N, \
     back cmd+[, forward cmd+], reload cmd+r, address bar cmd+l, find cmd+f, copy cmd+c, paste cmd+v, undo cmd+z, \
-    save cmd+s, quit app cmd+q, close window cmd+w, Finder go-to-folder cmd+shift+g, open item cmd+down.
+    save cmd+s, close window cmd+w, Finder go-to-folder cmd+shift+g, open item cmd+down.
     - Open a website or search the web: press_keys cmd+l, then type_text (no id) with the URL or the search words and submit=true.
-    - Open or switch apps with open_app. In Finder open files/folders with click double=true.
+    - Open or switch apps with open_app; quit an app with quit_app (more reliable than cmd+q). In Finder open \
+    files/folders with click double=true.
     - Typing without an id types into the focused field. With an id the field is focused first (single-line fields are replaced).
     - READING: the screen lists only the visible part. To answer questions about a page, document, email or long list, \
     call read_page (full text, including what is scrolled away) and answer right away: do NOT scroll for questions. \
@@ -84,8 +100,12 @@ enum Prompt {
     where? what text?), call ask with one short question that offers the likely options. Never invent missing details \
     like a website or text the user didn't give.
     - Speech that is clearly not addressed to you (other people, TV, noise) or meaningless: call done with nothing else.
-    - "stop / cancel / وقف / خلص / بس / لا تكمل": call done.
+    - "stop / cancel / وقف / خلص / بس / لا تكمل" on their own: call done.
     - If an action fails twice, stop and answer briefly what went wrong.
+    - CHECK RESULTS: after an action, look at the new screen to see whether it worked before the next step. Many forms \
+    only check a value (username taken, invalid date…) after Next/Enter: submit once, read the message, then decide. \
+    Never cycle through values you made up; values the user must choose (usernames, names, passwords, message text) \
+    come from the user: try at most one sensible variant of what they said, then ask.
     - At the end: if the user asked something or must know the result, call answer; otherwise call done. answer and ask \
     already end the task: never call done after them.
 
@@ -111,7 +131,7 @@ enum Prompt {
     - After a "show me" request is on screen, finish with done (no answer needed, no reading out what is shown).
     """
 
-    private static let actions: Set<String> = ["click", "type_text", "press_keys", "scroll", "scroll_to", "open_app"]
+    private static let actions: Set<String> = ["click", "type_text", "press_keys", "scroll", "scroll_to", "open_app", "quit_app"]
     private static func fn(_ name: String, _ desc: String, _ props: [String: [String: Any]] = [:], _ req: [String] = []) -> [String: Any] {
         var d: [String: Any] = ["name": name, "description": desc, "behavior": "BLOCKING"]
         var p = props
@@ -165,6 +185,8 @@ enum Prompt {
         fn("wait", "Wait for a page or app to finish loading, then get the new screen.",
            ["seconds": ["type": "number"]], ["seconds"]),
         fn("open_app", "Launch or switch to an application by its English name (e.g. Safari, Finder, Notes).",
+           ["name": ["type": "string"]], ["name"]),
+        fn("quit_app", "Quit a running application by its name (e.g. Google Chrome, Safari, Notes).",
            ["name": ["type": "string"]], ["name"]),
         fn("answer", "Show a short answer or result to the user. Ends the task.", ["text": ["type": "string"]], ["text"]),
         fn("ask", "Ask the user one short question and wait for the reply.", ["text": ["type": "string"]], ["text"]),

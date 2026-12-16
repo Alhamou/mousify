@@ -305,4 +305,22 @@ enum Actions {
         }
         return ("opened \(name)", NSWorkspace.shared.frontmostApplication)
     }
+
+    /// Quit a running app the normal way (it may still ask to save). Works where cmd+q doesn't, e.g. Chrome's "hold ⌘Q".
+    static func quitApp(_ name: String) -> String {
+        let n = name.lowercased().replacingOccurrences(of: ".app", with: "")
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.processIdentifier != Screen.ownPID }
+        func names(_ a: NSRunningApplication) -> [String] {
+            [a.localizedName?.lowercased(), a.bundleURL?.deletingPathExtension().lastPathComponent.lowercased()].compactMap { $0 }
+        }
+        guard let app = apps.first(where: { names($0).contains(n) })
+                ?? apps.first(where: { names($0).contains { $0.contains(n) } }) else { return "no running app named \(name)" }
+        let title = app.localizedName ?? name
+        guard app.terminate() else { return "could not quit \(title)" }
+        for _ in 0..<30 {   // up to 1.5 s to close
+            usleep(50_000)
+            if app.isTerminated { return "quit \(title)" }
+        }
+        return "asked \(title) to quit (it may be showing a save or confirm dialog)"
+    }
 }

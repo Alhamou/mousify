@@ -108,7 +108,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 - **Screen as text.**
   - Every visible control is one line.
   - `read_page` returns the full page text, including the parts scrolled away. That is how it reads docs and emails without scrolling.
-- **Tools:** `click`, `type_text`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_app`, `answer`, `ask`, `done`.
+- **Tools:** `click`, `type_text`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_app`, `quit_app`, `answer`, `ask`, `done`.
 - **One fresh session per command** keeps the context, and so the cost, small. A short working memory (the last few commands, what was done, where it ended) is carried over for follow-ups.
 - **`finish=true`** on an action ends the task without another model turn, so a simple command is a single round trip.
 
@@ -154,6 +154,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_TARGET=AppName`: the app to act on.
   - `MOUSIFY_LANG=en|ar`: interface language.
   - `MOUSIFY_DEBUG=1`: verbose log.
+  - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and Syrian verbs) sent to Gemini Live.
 
 ## Releasing
 
