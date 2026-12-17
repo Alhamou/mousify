@@ -116,7 +116,8 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 
 - What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
 - Nothing else is sent, nothing is stored remotely, and there is no telemetry.
-- A small log is kept at `~/Library/Logs/Mousify.log` and capped at 512 KB.
+- A small log is kept at `~/Library/Logs/Mousify.log`; at 512 KB it moves to `Mousify.1.log`.
+- One line per finished task (what was heard, what the model understood, its steps, how it ended, tokens) goes to `~/Library/Logs/Mousify-tasks.jsonl`, rotated at 2 MB. It stays on this Mac. `MOUSIFY_TASKLOG=0` turns it off.
 
 ## Project layout
 
@@ -155,6 +156,11 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_LANG=en|ar`: interface language.
   - `MOUSIFY_DEBUG=1`: verbose log.
   - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and Syrian verbs) sent to Gemini Live.
+  - `MOUSIFY_TASKLOG=0`: don't write the per-task record.
+
+### Scenario suite
+
+`tools/run-scenarios.sh` runs each typed command in `tools/scenarios.tsv` through the built app and scores how the task ended (answer, ask, done) from the task record, with steps, seconds and tokens. Run it before and after a change to the prompt or the agent loop. It acts on the real Mac (risky steps are declined automatically), so set up the screen each scenario's comment names and leave the Mac alone while it runs.
 
 ## Releasing
 
