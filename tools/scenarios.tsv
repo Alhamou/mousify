@@ -1,0 +1,25 @@
+# Scenario suite for tools/run-scenarios.sh: one typed command per line, "expect<TAB>command".
+# expect: answer | ask | answer-or-ask | done (done or finish=true) | any.  Lines starting with # are skipped.
+# They run for real on this Mac: start each from the screen noted in the comment above it.
+
+# Replay of the 2026-12-17 session that failed 5/5 (Safari, signed in to Facebook, Ads Manager open)
+answer-or-ask	روح على حسابي بالأد مانيجر وشوف إذا تم توثيقه
+answer-or-ask	شوف لي حسابي عماد الحمو، هل تم توثيقه؟
+answer-or-ask	روح على الفيسبوك ميتا وشوف حساب الأدفرتايزر، هل تم توثيقه؟
+ask	شوف إذا حسابي موثّق
+
+# Questions must end with an answer (any app in front)
+answer	قديش الساعة هلق؟
+answer	شو اسم الشباك اللي قدامي؟
+answer	what's the title of the window in front?
+answer	شوف إذا في شي على سطح المكتب اسمو Screenshot
+
+# Ambiguous target: must ask, not guess
+ask	افتح الملف
+ask	ابعتلو الرسالة
+
+# Plain commands: quick, no answer needed (Safari or Chrome in front)
+done	افتح تاب جديد
+done	سكّر التاب
+done	افتح الحاسبة
+done	تمام شكراً

@@ -63,6 +63,22 @@ final class Agent {
     private var trace: [String] = []           // work: the actions of the running task, in plain words
     private var intent = ""                    // work: the model's own reading of the request (first `intent` arg)
     private var typedInto: [Int: Int] = [:]    // work: values typed per field id in the running task (guessing guard)
+    // understanding before acting (work): what the model declared on its first call, and the guards built on it
+    private var kind = ""                      // question | show | action
+    private var target = ""                    // the item the user means, or "unclear"
+    private var doneWhen = ""                  // what must be true (or answered) for the task to be complete
+    private var isQuestion = false             // the user asked something: the task must end in answer or ask
+    private var cue: QuestionCue = .none       // what the user's words alone say about that
+    private var askedFirstFields = false       // already sent back a first action that lacked intent/kind/done_when
+    private var refusals = 0                   // done/finish refused because nothing was answered or checked yet
+    private var unchangedRun = 0               // actions in a row with no visible effect
+    private var tokensOut = 0
+    private var callLog: [String] = []         // every call of the task, for the task record
+    private var guards: [String] = []          // which guards fired, for the task record
+    private var endCall = ""                   // answer | ask | done | finish | "" (how the task ended)
+    private var awaitingReply = false          // main: the last task ended with ask; keep its session for the reply
+    private var waitingForReply = false        // work: same, read where the model's calls arrive
+    private var ignoredWhileWaiting = 0        // work: calls the model made anyway while it should wait
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -131,7 +147,9 @@ final class Agent {
     func submitText(_ text: String) {
         guard checkAccessibility() else { return }
         lastActivity = Date()
-        ui.message = nil; ui.heard = text; ui.phase = .working; ui.status = L("One moment…", "لحظة…")
+        ui.message = nil; ui.heard = text; ui.understood = ""; ui.phase = .working; ui.status = L("One moment…", "لحظة…")
+        awaitingReply = false
+        work.async { self.waitingForReply = false }
         ensureSession()
         guard live != nil else { return }
         work.async { [self] in
@@ -231,7 +249,13 @@ final class Agent {
             guard let self else { return }
             self.work.async { self.turnComplete(gen) }
         }
-        s.onUsage = { [weak self] p, r in self?.work.async { self?.tokensIn += p; Log.d("  usage: prompt \(p) · response \(r)") } }
+        s.onUsage = { [weak self] p, r in
+            guard let self else { return }
+            self.work.async {
+                if self.taskActive { self.tokensIn += p; self.tokensOut += r } else { TaskLog.lateUsage(prompt: p, response: r) }
+                Log.d("  usage: prompt \(p) · response \(r)")
+            }
+        }
         s.onCancelled = { ids in Log.d("live: tool calls cancelled \(ids)") }
         s.onClosed = { [weak self] why in DispatchQueue.main.async { self?.sessionClosed(why, gen) } }
         if engine == .flash { s.connect(apiKey: key, system: Prompt.system + Prompt.flashNote, tools: Prompt.flashTools) }
@@ -252,12 +276,17 @@ final class Agent {
 
     private func closeSession() {
         sessionGen += 1
+        awaitingReply = false
+        work.async { self.waitingForReply = false }
         guard let old = live else { return }
         live = nil
         // keep the old socket a moment so its final usage report still arrives (logged for cost tracking)
         old.onToolCalls = nil; old.onVoice = nil; old.onHeard = nil; old.onClosed = nil; old.onTurnComplete = nil
         old.onSaid = nil; old.onReady = nil
-        old.onUsage = { p, r in Log.d(String(format: "  usage (closed task): prompt %d · response %d ≈ $%.4f", p, r, Double(p) * 0.75 / 1e6 + Double(r) * 12 / 1e6)) }
+        old.onUsage = { p, r in
+            Log.d(String(format: "  usage (closed task): prompt %d · response %d ≈ $%.4f", p, r, Double(p) * 0.75 / 1e6 + Double(r) * 12 / 1e6))
+            TaskLog.lateUsage(prompt: p, response: r)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { old.close() }
     }
 
@@ -296,7 +325,8 @@ final class Agent {
         lastActivity = Date()
         if start {
             if ui.phase == .working || ui.phase == .approval { barge = ""; bargeArmed = true; return }   // barge-in: transcript decides
-            ui.phase = .hearing; ui.heard = ""; ui.message = nil; voiceNudged = false
+            ui.phase = .hearing; ui.heard = ""; ui.understood = ""; ui.message = nil; voiceNudged = false; awaitingReply = false
+            work.async { self.waitingForReply = false }
             work.async { [self] in if !taskActive { refreshMap(send: true) } }
         } else if ui.phase == .hearing {
             Log.d("heard: \(ui.heard)")
@@ -318,6 +348,8 @@ final class Agent {
         if taskActive { return }
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
+        kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
+        tokensOut = 0; callLog = []; guards = []; endCall = ""
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -328,6 +360,13 @@ final class Agent {
         let result = lastResult; lastResult = ""
         let did = trace, meant = intent, item = opened
         let secs = Date().timeIntervalSince(taskStart)
+        let asked = endCall == "ask"
+        let record: [String: Any] = [
+            "at": ISO8601DateFormatter().string(from: taskStart), "engine": Engine.current.rawValue, "model": Engine.current.model,
+            "intent": meant, "kind": kind, "target": target, "done_when": doneWhen, "question": isQuestion,
+            "end": why, "end_call": endCall, "result": result, "steps": steps, "calls": callLog, "did": did, "guards": guards,
+            "secs": (secs * 100).rounded() / 100, "tokens_in": tokensIn, "tokens_out": tokensOut,
+        ]
         // rough cost at Live text-input pricing ($0.75 / 1M); audio in adds ~$0.005/min of listening
         Log.d(String(format: "task end (%@): %d steps, %.2f s, ~%d input tokens ≈ $%.4f", why, steps, secs, tokensIn, Double(tokensIn) * 0.75 / 1e6))
         DispatchQueue.main.async { [self] in
@@ -336,6 +375,8 @@ final class Agent {
                 ui.phase = listening ? .listening : .idle
             }
             let cmd = ui.heard.trimmingCharacters(in: .whitespacesAndNewlines)
+            var rec = record; rec["heard"] = cmd
+            TaskLog.finish(rec)
             if !cmd.isEmpty || !did.isEmpty {
                 let arabic = cmd.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) }
                 var t = "user said: «\(cmd.prefix(160))»" + (arabic || cmd.isEmpty ? "" : " (speech transcript, may be misheard)")
@@ -353,11 +394,14 @@ final class Agent {
                 }
             }
             if !item.isEmpty { lastOpened = item }
-            ui.heard = ""
+            ui.heard = ""; ui.understood = ""
             lastActivity = Date()
+            // after a question to the user, keep this session: the reply lands with the whole context (the options
+            // offered, the screen, the plan), not just the short MEMORY line a fresh session would get
+            if asked && !recycle { awaitingReply = true }
             if recycle { closeSession(); ensureSession() }   // fresh, small context for the next command
             if onTaskEnd?() == true { return }
-            if exitWhenDone { DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { NSApp.terminate(nil) } }
+            if exitWhenDone { DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { NSApp.terminate(nil) } }   // after the task record is written (2.5 s)
         }
     }
 
@@ -377,6 +421,7 @@ final class Agent {
             endTask(finishedByModel ? "done" : "turn complete")
         } else {
             DispatchQueue.main.async { [self] in
+                if awaitingReply { return }              // the ask's turn ending: keep the session for the reply
                 // the user spoke but the model only talked (or stayed silent): ask it once to act properly
                 if ui.phase == .working, s.isEmpty, !ui.heard.trimmingCharacters(in: .whitespaces).isEmpty, !voiceNudged {
                     voiceNudged = true; Log.d("  (no function call: nudging once)")
@@ -417,31 +462,65 @@ final class Agent {
     private func handle(_ calls: [LiveSession.Call], gen: Int) {
         lastClicked = nil
         guard gen == sessionGen else { Log.d("  (ignored \(calls.count) call(s) from a finished session)"); return }
+        if waitingForReply && !taskActive {
+            // the model's turn after an ask: it must wait for the user, not act on its own
+            Log.d("  (ignored \(calls.count) call(s) while waiting for the user's reply)")
+            ignoredWhileWaiting += 1
+            if ignoredWhileWaiting >= 2 {   // it won't wait: fall back to a fresh session (the reply then arrives with MEMORY)
+                waitingForReply = false
+                DispatchQueue.main.async { [self] in closeSession(); ensureSession() }
+                return
+            }
+            live?.sendToolResponses(calls.map { response($0, ["error": "wait for the user's reply to your question before doing anything"]) })
+            return
+        }
         if !taskActive { beginTask() }
         var responses: [[String: Any]] = []
         var settle: Settle = .none
         var terminal = false
+        var skipRest: String?
+        var askResponse: [String: Any]?
         if calls.count > 12 { Log.d("  ⚠️ \(calls.count) calls in one turn: keeping the first 12") }
         for c in calls.prefix(12) where !terminal {
             Log.d("→ \(c.name) \(compact(c.args))")
             if cancelled || gen != sessionGen {
                 responses.append(response(c, ["error": "stopped by the user"])); continue
             }
+            if let why = skipRest { responses.append(response(c, ["error": why])); continue }
+            callLog.append(c.name)
             steps += 1
             if steps > Config.maxSteps {                // runaway model: end the task here
-                Log.d("  step limit reached"); terminal = true; lastResult = "stopped: too many steps"
+                Log.d("  step limit reached"); terminal = true; lastResult = "stopped: too many steps"; endCall = "limit"
                 DispatchQueue.main.async { self.ui.show(.error, L("Stopped: too many steps. Try splitting the request", "وقفت: الطلب أخد خطوات كتير. جرّب تقسمه")) }
                 continue
             }
-            if intent.isEmpty, let i = c.args["intent"] as? String, !i.isEmpty { intent = i; Log.d("  💡 \(i)") }
-            let (result, s) = perform(c)
+            noteUnderstanding(c)
+            if let refusal = refuse(c) {
+                Log.d("  ⛔ \(refusal.tag)"); guards.append(refusal.tag)
+                responses.append(response(c, ["error": refusal.message]))
+                skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then call again."
+                continue
+            }
+            let (firstResult, s) = perform(c)
+            var result = firstResult
             settle = max(settle, s)
             if result["error"] == nil, let line = describe(c) { trace.append(line) }
-            if ["answer", "ask", "done"].contains(c.name) || userDeclined { terminal = true; continue }
-            if c.args["finish"] as? Bool == true, result["error"] == nil {
-                Log.d("  (finish)"); terminal = true; finishedByModel = true
-                if lastResult.isEmpty { lastResult = "done: \(result["result"] ?? "")" }
+            if ["answer", "ask", "done"].contains(c.name) || userDeclined {
+                terminal = true; endCall = userDeclined ? "declined" : c.name
+                if c.name == "ask" {
+                    askResponse = response(c, ["result": "shown to the user. Wait for their reply: call no function until they answer."])
+                }
                 continue
+            }
+            if c.args["finish"] as? Bool == true, result["error"] == nil {
+                if let why = finishBlocked(s) {
+                    Log.d("  ⛔ finish ignored (\(why.tag))"); guards.append("finish ignored: " + why.tag)
+                    result["note"] = why.message
+                } else {
+                    Log.d("  (finish)"); terminal = true; finishedByModel = true; endCall = "finish"
+                    if lastResult.isEmpty { lastResult = "done: \(result["result"] ?? "")" }
+                    continue
+                }
             }
             Log.d("  ✓ \(result["result"] ?? result["error"] ?? "page")")
             responses.append(response(c, result))
@@ -449,6 +528,12 @@ final class Agent {
         if cancelled { return }                         // Stop already ended the task and opened a new session
         if terminal {
             usleep(settle >= .nav ? 300_000 : 150_000)   // let the last action land before the next session looks at the screen
+            if let ask = askResponse, gen == sessionGen {
+                // keep this session for the reply: answer every call of the turn so the model can end its turn and wait
+                waitingForReply = true; ignoredWhileWaiting = 0
+                live?.sendToolResponses(responses + [ask])
+                endTask("asked", recycle: false); return
+            }
             endTask("done"); return
         }
         if settle != .none, !cancelled, !responses.isEmpty {
@@ -457,7 +542,15 @@ final class Agent {
             let m = settledMap(settle, previous: before)
             var last = responses.removeLast()
             var r = last["response"] as? [String: Any] ?? [:]
-            if let m, m.hash != before { r["screen"] = m.text; lastSentHash = m.hash } else { r["screen"] = "unchanged" }
+            if let m, m.hash != before { r["screen"] = m.text; lastSentHash = m.hash; unchangedRun = 0 }
+            else {
+                r["screen"] = "unchanged"; unchangedRun += 1
+                if unchangedRun >= 2 {
+                    r["warning"] = "\(unchangedRun) actions in a row had no visible effect. Don't repeat them and don't wander " +
+                        "(back, reload, side menus): answer with what you found so far, or ask the user."
+                    guards.append("no-effect warning")
+                }
+            }
             // say plainly when a photo got bigger or smaller (zoom buttons often have no name)
             if let m {
                 let notes: [String] = m.items.compactMap { n in
@@ -480,8 +573,93 @@ final class Agent {
             last["response"] = r
             responses.append(last)
         }
+        // keep the goal in front of the model on every step (long tasks can push the request out of its context)
+        if !intent.isEmpty, var last = responses.popLast() {
+            var r = last["response"] as? [String: Any] ?? [:]
+            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + " | step \(steps)/\(Config.maxSteps)"
+            last["response"] = r
+            responses.append(last)
+        }
         guard gen == sessionGen else { return }
         live?.sendToolResponses(responses)
+    }
+
+    // MARK: - understanding before acting (work)
+
+    /// Calls that change something on screen. The first one of a request must say what the model understood.
+    private static let changing: Set<String> = ["click", "type_text", "press_keys", "open_app", "quit_app"]
+
+    /// Take what the model declared about the request (first call: intent, kind, done_when; target whenever it is given).
+    private func noteUnderstanding(_ c: LiveSession.Call) {
+        let a = c.args
+        func str(_ k: String) -> String { (a[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if steps == 1 { cue = Agent.questionCue(DispatchQueue.main.sync { ui.heard }) }
+        if intent.isEmpty, !str("intent").isEmpty {
+            intent = str("intent"); Log.d("  💡 \(intent)")
+            let shown = intent
+            DispatchQueue.main.async { self.ui.understood = shown }
+        }
+        if kind.isEmpty, !str("kind").isEmpty { kind = str("kind").lowercased() }
+        isQuestion = kind == "question" || cue == .strong || (cue == .weak && kind.isEmpty)
+        if doneWhen.isEmpty, !str("done_when").isEmpty { doneWhen = str("done_when"); Log.d("  🎯 done when: \(doneWhen)") }
+        if !str("target").isEmpty, str("target") != target { target = str("target"); Log.d("  🔎 target: \(target)") }
+    }
+
+    /// Guards enforced in code, not only asked for in the prompt. nil = go ahead.
+    private func refuse(_ c: LiveSession.Call) -> (tag: String, message: String)? {
+        if Agent.changing.contains(c.name), intent.isEmpty || kind.isEmpty || doneWhen.isEmpty, !askedFirstFields {
+            askedFirstFields = true     // once per task: a model that still leaves them out is not blocked forever
+            return ("first action without intent/kind/done_when",
+                    "Before the first action of a request, say what you understood: fill intent, kind, target and done_when " +
+                    "on this call (done_when = what must be true on screen, or what must be answered, at the end). Then call it again.")
+        }
+        if ["click", "type_text", "press_keys", "open_app"].contains(c.name), target.lowercased().contains("unclear"),
+           guards.filter({ $0.hasPrefix("unclear target") }).count < 2 {
+            return ("unclear target",
+                    "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, " +
+                    "by name. If you now know the exact item, put it in target and call again.")
+        }
+        if c.name == "done", isQuestion, steps > 1, refusals < 2 {     // done as the only call = chatter / "not for me"
+            refusals += 1
+            return ("done on a question",
+                    "The user asked a question" + (intent.isEmpty ? "" : " (\(intent))") + ". Don't end with done: call answer " +
+                    "with what you found (say plainly if you could not find it or are not sure), or ask.")
+        }
+        return nil
+    }
+
+    /// finish=true ends the task without looking at the screen again. Refuse it where that hides the result.
+    private func finishBlocked(_ s: Settle) -> (tag: String, message: String)? {
+        if isQuestion, refusals < 2 {
+            refusals += 1
+            return ("question", "Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.")
+        }
+        if s >= .nav {
+            return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
+                    "then call answer (if the user must know something) or done.")
+        }
+        return nil
+    }
+
+    /// How sure the words alone make it that the user asked a question (the answer must be shown, not just a page opened).
+    enum QuestionCue { case none, weak, strong }
+
+    /// strong: "هل", "قديش", "شوف إذا", "check if", a question mark. weak: "شو", "مين", "وين", a leading "what/how/…",
+    /// which also open commands and chatter, so they count only when the model didn't call the request an action.
+    static func questionCue(_ text: String) -> QuestionCue {
+        let s = text.lowercased()
+        if s.contains("?") || s.contains("؟") { return .strong }
+        for p in ["شوف إذا", "شوف اذا", "شوف ازا", "شوف إزا", "شوفلي إذا", "شوفلي اذا", "شوف لي إذا", "شوف لي اذا", "تأكد إذا", "تأكد اذا",
+                  "تأكدلي", "اتأكد إذا", "اتأكد اذا", "check if", "check whether", "tell me", "find out", "let me know"] where s.contains(p) {
+            return .strong
+        }
+        let words = s.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init)
+        let strong: Set<String> = ["هل", "قديش", "قدّيش", "قلي", "قللي", "قوللي", "خبرني"]
+        if words.contains(where: strong.contains) { return .strong }
+        let weak: Set<String> = ["شو", "شنو", "كم", "مين", "وين", "ليش", "ليه", "فهمني"]
+        if words.contains(where: weak.contains) { return .weak }
+        let en: Set<String> = ["is", "are", "was", "were", "does", "did", "what", "what's", "whats", "how", "who", "where", "when", "which", "why"]
+        return words.first.map(en.contains) == true ? .weak : .none
     }
 
     private func response(_ c: LiveSession.Call, _ r: [String: Any]) -> [String: Any] {
@@ -491,21 +669,34 @@ final class Agent {
     enum Settle: Int, Comparable { case none, light, nav, app
         static func < (a: Settle, b: Settle) -> Bool { a.rawValue < b.rawValue } }
 
-    /// Let the UI react, then read the screen again (longer when a page or app is loading).
+    /// Let the UI react, then read the screen again once it holds still. A fixed wait either reads a menu or sheet
+    /// half-way through its animation (the model sees "unchanged" and clicks again) or, on pages that never stop
+    /// changing (Facebook), waits far too long. So: poll until two reads in a row match, within a time budget.
     private func settledMap(_ s: Settle, previous: Int?) -> ScreenMap? {
+        let start = Date()
         if s == .nav, let app = map?.app {
-            Screen.waitForPage(app, previousURL: map?.url)
-            usleep(150_000)
+            Screen.waitForPage(app, previousURL: map?.url, timeout: 3)
+            usleep(120_000)
         } else {
-            usleep(s == .app ? 500_000 : 220_000)
+            usleep(s == .app ? 400_000 : 150_000)
         }
+        let polled = Date()
+        // light: a menu or sheet appears within ~1 s; nav/app: a single-page app keeps building after "loaded"
+        let budget: TimeInterval = s >= .nav ? 2.0 : 1.0
+        let minWait: TimeInterval = s >= .nav ? 0.3 : 0.35      // how long "nothing changed yet" is worth waiting for
         var m = refreshMap(send: false)
-        if s >= .nav {
-            // single-page apps (Gmail…) keep building after "loaded": give them a moment if the screen is still thin
-            for _ in 0..<3 where m?.hash == previous || (m?.items.count ?? 0) < 25 {
-                usleep(500_000); m = refreshMap(send: false)
+        while let cur = m, Date().timeIntervalSince(polled) < budget {
+            let elapsed = Date().timeIntervalSince(start)
+            let thin = s >= .nav && cur.items.count < 25
+            if cur.hash == previous && elapsed < minWait + 0.15 || thin {
+                usleep(150_000); m = refreshMap(send: false); continue      // not changed yet / still nearly empty
             }
+            usleep(120_000)
+            guard let next = refreshMap(send: false) else { break }
+            m = next
+            if next.hash == cur.hash { break }                          // stable
         }
+        if Date().timeIntervalSince(start) > 2.5 { Log.d(String(format: "  (settle took %.1f s)", Date().timeIntervalSince(start))) }
         return m
     }
 
@@ -532,6 +723,9 @@ final class Agent {
             status(L("Reading the page", "عم اقرا الصفحة"))
             let t = Screen.readPage(app)
             Log.d("  read_page: \(t.count) chars")
+            if isQuestion {   // the answer is usually right here: say so, instead of wandering off the page
+                return (["page": t, "hint": "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus)."], .none)
+            }
             return (["page": t], .none)
 
         case "open_app":

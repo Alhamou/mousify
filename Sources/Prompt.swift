@@ -32,8 +32,14 @@ enum Prompt {
     - Names are approximate: match by meaning, partial words, other spellings or transliterations (كلود = Claude, \
     كودكس = Codex, فيسبوك = Facebook) and other formats: "8 PM / 8 بالليل" = 20:xx; macOS screenshot names use the \
     24-hour clock with dots ("Screenshot 2026-12-13 at 20.50.06" was taken at 8:50 PM); مبارح = yesterday. Pick the best \
-    match: one plausible candidate → act on it; 2-3 → ask with them named; never ask a vague "give me more details" when \
-    candidates are on screen.
+    match only when it really is what the user named: exactly one item that matches their words → use it; 2-3 → ask with \
+    them named; never ask a vague "give me more details" when candidates are on screen.
+    - DON'T SUBSTITUTE: when the user names a specific account, person, page, business or file and the screen shows only a \
+    DIFFERENT name, don't use that one instead: ask ("I see «X», not «Y». Is it X, or where is Y?"). Proper names from speech \
+    are often misheard: when a heard name doesn't match anything on screen, ask with what you see rather than guess. Never \
+    answer about an item the user didn't name as if it were theirs.
+    - Similar things are not the same thing: an ad account, a business portfolio (Business Manager), a page and a personal \
+    profile are different; so are a folder and a file, an app and a website. When the words don't settle which one, ask.
     - The speech transcript is often wrong (wrong language or script, misheard words). Go by the meaning that fits the \
     conversation and the screen.
     - SYRIAN VERBS: سكّر/سكّرها = close (the front tab or window); "سكّر <app>" / "طفي <app>" = quit that app with \
@@ -47,11 +53,20 @@ enum Prompt {
     words usually answer or continue it: combine both and keep every detail the user gave (e.g. "born in April" then \
     "I'm 25" = April, 25 years ago).
     - A short acknowledgement with no request ("تمام", "شكراً", "حلو", "ok", "طيب") → done, with no action.
-    - Corrections ("لا، قصدي…", "ما اشتغل", "غلط", "مو هيك"): check MEMORY for what you did, fix it with a different \
-    approach; never repeat what failed.
-    - On your FIRST call of every request fill `intent`: one short English sentence of what the user wants, resolved with \
-    context (e.g. "open the Desktop screenshot after 'Screenshot 2026-12-16 at 14.56.00'").
-    - Take the most direct path: use what is already on screen, the obvious app or shortcut; don't search when you can see it.
+    - Corrections ("لا، قصدي…", "لا مو هاد", "ما اشتغل", "غلط", "مو هيك"): check MEMORY for what you did, fix it with a \
+    different approach; never repeat what failed. The item the user rejected is OUT: don't act on it or answer about it again.
+    - BEFORE THE FIRST ACTION say what you understood, on that first call (code refuses a first action without them):
+      intent: one short English sentence of what the user wants, resolved with context (e.g. "open the Desktop screenshot \
+    after 'Screenshot 2026-12-16 at 14.56.00'");
+      kind: question (they want to KNOW something: هل، شو، قديش، شوف إذا، check if…) | show (put something on screen) | \
+    action (do something);
+      target: the exact item they mean (account, file, site, person…), or "unclear" when you can't tell which one;
+      done_when: what must be true on screen, or what must be answered, for the request to be complete \
+    (e.g. "answered whether ad account «Alhamou» is verified").
+    - A question is finished only by answer (or ask). Opening the right page is NOT the end: read it and answer, saying \
+    plainly if you couldn't find it. Once read_page shows the answer, answer: don't go back, reload or open menus.
+    - Take the most direct path once you know what is meant: use what is already on screen, the obvious app or shortcut; \
+    don't search when you can see it.
     - Unclear TARGET (which account, which site, which app, which file) that neither MEMORY nor the screen settles: ask \
     with the likely options BEFORE exploring. Don't wander through settings or pages hoping to find it (e.g. "قديش معي \
     رصيد" with no place named and none on screen: ask where).
@@ -92,8 +107,9 @@ enum Prompt {
     - A page marked "(page still loading)", a splash screen or an almost empty page: call wait (1-2 s), don't reload or retype.
     - Gmail is https://mail.google.com, YouTube https://youtube.com.
     - "scroll down/up" means ONE scroll, then done. Keep scrolling only when told to (to the end, keep going) or while searching for something.
-    - When one action completes the request (e.g. new tab, close tab, open an app, scroll once, click a clear target), \
-    set finish=true on it: you won't be called again. Otherwise leave it out and check the new screen.
+    - When one simple action completes the request (new tab, close tab, scroll once, click a clear target that doesn't load \
+    a page), set finish=true on it: you won't be called again. Never on a step that loads a page or opens an app (the \
+    result must be seen first) and never on a question (it ends with answer). Otherwise leave it out and check the new screen.
     - For plain actions finish with done (or finish=true), not answer.
     - Math: compute it yourself; if the user wants it done in an app, type the expression with the keyboard (e.g. type_text "12*3=").
     - If, after using MEMORY and the screen, the request is still ambiguous or incomplete (which of several files? go \
@@ -132,12 +148,20 @@ enum Prompt {
     """
 
     private static let actions: Set<String> = ["click", "type_text", "press_keys", "scroll", "scroll_to", "open_app", "quit_app"]
+    /// Calls that can come first in a request: they carry what the model understood (see BEFORE THE FIRST ACTION).
+    private static let firstCalls: Set<String> = actions.union(["read_page", "wait"])
     private static func fn(_ name: String, _ desc: String, _ props: [String: [String: Any]] = [:], _ req: [String] = []) -> [String: Any] {
         var d: [String: Any] = ["name": name, "description": desc, "behavior": "BLOCKING"]
         var p = props
-        if actions.contains(name) {
+        if firstCalls.contains(name) {
             p["intent"] = ["type": "string", "description": "first call of a request only: what the user wants, resolved with context (one short sentence)"]
-            p["finish"] = ["type": "boolean", "description": "true when this single action completes the whole request (no need to look again)"]
+            p["kind"] = ["type": "string", "enum": ["question", "show", "action"],
+                         "description": "first call of a request only: question = they want to know something (ends with answer)"]
+            p["target"] = ["type": "string", "description": "the exact item the user means (account, file, site…), or \"unclear\""]
+            p["done_when"] = ["type": "string", "description": "first call of a request only: what must be true on screen, or answered, at the end"]
+        }
+        if actions.contains(name) {
+            p["finish"] = ["type": "boolean", "description": "true when this single action completes the whole request (no need to look again). Never on a page load, app launch or question"]
         }
         d["parameters"] = ["type": "object", "properties": p, "required": req]
         return d

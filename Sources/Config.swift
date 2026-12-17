@@ -60,21 +60,72 @@ enum Config {
     }
 }
 
-/// Tiny logger: stdout + ~/Library/Logs/Mousify.log (truncated at 512 KB).
+/// Tiny logger: stdout + ~/Library/Logs/Mousify.log. At 512 KB the file moves to Mousify.1.log (one old file kept).
 enum Log {
     private static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")
     private static let q = DispatchQueue(label: "mousify.log")
     private static let t0 = Date()
+    private static var started = false
     static func d(_ s: String) {
         let line = String(format: "[%7.2f] ", Date().timeIntervalSince(t0)) + s
         print(line); fflush(stdout)
         q.async {
-            if let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int, size > 512_000 {
-                try? FileManager.default.removeItem(at: url)
+            if !started {     // the [secs] stamps count from launch: give each run its wall-clock start
+                started = true
+                append("── run started \(ISO8601DateFormatter.string(from: t0, timeZone: .current, formatOptions: [.withInternetDateTime]))", to: url)
             }
-            guard let data = (line + "\n").data(using: .utf8) else { return }
-            if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
-            else { try? data.write(to: url) }
+            append(line, to: url)
         }
+    }
+
+    /// Append one line; at `limit` bytes the file is rotated to <name>.1.<ext> instead of deleted.
+    static func append(_ line: String, to url: URL, limit: Int = 512_000) {
+        let fm = FileManager.default
+        if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? Int, size > limit {
+            let old = url.deletingPathExtension().appendingPathExtension("1").appendingPathExtension(url.pathExtension)
+            try? fm.removeItem(at: old); try? fm.moveItem(at: url, to: old)
+        }
+        guard let data = (line + "\n").data(using: .utf8) else { return }
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(data); try? h.close() }
+        else { try? data.write(to: url) }
+    }
+}
+
+/// One JSON line per finished task in ~/Library/Logs/Mousify-tasks.jsonl (local only; MOUSIFY_TASKLOG=0 turns it off).
+/// It is what the scenario runner (tools/run-scenarios.sh) scores, and how a change is shown to help or not.
+/// The record is written a moment after the task ends: when a task ends on a finishing action, the model's usage
+/// report for that turn arrives after the end, and is still added to the record.
+enum TaskLog {
+    static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify-tasks.jsonl")
+    private static let q = DispatchQueue(label: "mousify.tasklog")
+    private static var pending: [String: Any]?
+    private static var gen = 0
+
+    static func finish(_ record: [String: Any]) {
+        guard Config.env["MOUSIFY_TASKLOG"] != "0" else { return }
+        q.async {
+            flush()
+            pending = record; gen += 1
+            let g = gen
+            q.asyncAfter(deadline: .now() + 2.5) { if g == gen { flush() } }
+        }
+    }
+
+    /// Usage that arrived after the task ended (from the retired session).
+    static func lateUsage(prompt: Int, response: Int) {
+        q.async {
+            guard var r = pending else { return }
+            r["tokens_in"] = (r["tokens_in"] as? Int ?? 0) + prompt
+            r["tokens_out"] = (r["tokens_out"] as? Int ?? 0) + response
+            pending = r
+        }
+    }
+
+    private static func flush() {
+        guard let r = pending else { return }
+        pending = nil
+        guard let data = try? JSONSerialization.data(withJSONObject: r, options: [.sortedKeys]),
+              let line = String(data: data, encoding: .utf8) else { return }
+        Log.append(line, to: url, limit: 2_000_000)
     }
 }
