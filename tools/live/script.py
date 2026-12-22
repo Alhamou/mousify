@@ -50,6 +50,7 @@ class Script:
         self.players = {}                 # command number -> generator
         self.screen, self.page, self.items, self.away = "", "", [], ""
         self.picture, self.words = None, ""      # the last picture it was given, and what is written on it
+        self.wanted = None                # what the eyes will be asked for: a patch of a colour
         self.trouble = None               # why the script could not go on
         self.requests = []                # (what the model saw, what it should do): replayed against real models
         self.tools = {}
@@ -80,7 +81,8 @@ class Script:
         """The Live engine gets no pictures: it asks about them, and is told what is there and where."""
         picture, ask = body["contents"][0]["parts"]
         self.picture, self.words = base64.b64decode(picture["inlineData"]["data"]), ask["text"].partition("\nwords:\n")[2]
-        return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps({"seen": "what was asked", "point": [250, 750]})}]}}],
+        x, y = self.patch(*self.wanted) if self.wanted and "Where is" in ask["text"] else (750, 250)
+        return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps({"seen": "what was asked", "point": [y, x]})}]}}],
                 "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 20}}
 
     def read(self, contents):
@@ -194,7 +196,22 @@ class Script:
 
     def do_point(self, st):
         """Clicks the n-th patch of a colour on the picture, from left to right."""
-        rows, want = pixels(self.picture), st["colour"]
+        x, y = self.patch(st["colour"], st["n"])
+        yield from self.call("click", {"x": x, "y": y, "label": st["name"]})
+
+    def do_named(self, st):
+        """The same by its name alone, where Mousify asks its eyes for the place."""
+        if "question" not in self.tools["look"]["parameters"]["properties"]:
+            yield from self.do_look({"page": True, "reads": ""})
+            yield from self.do_point(st)
+            return
+        it, self.wanted = (yield from self.find("photo", role="img")), (st["colour"], st["n"])
+        yield from self.call("click", {"id": it.id, "label": st["name"]})
+        self.wanted = None
+
+    def patch(self, want, n):
+        """Where the n-th patch of a colour is on the last picture, from 0 to 1000 across and down."""
+        rows = pixels(self.picture)
         left = {(x, y) for y, row in enumerate(rows) for x, p in enumerate(row) if max(abs(a - b) for a, b in zip(p, want)) < 45}
         patches = []
         while left:
@@ -207,17 +224,17 @@ class Script:
                 todo += near
             if len(patch) >= 40:
                 patches.append((sum(x for x, _ in patch) / len(patch), sum(y for _, y in patch) / len(patch)))
-        if len(patches) < st["n"]:
+        if len(patches) < n:
             raise Lost(f"only {len(patches)} patches of that colour on the picture")
-        x, y = sorted(patches)[st["n"] - 1]
-        yield from self.call("click", {"x": round(1000 * x / len(rows[0])), "y": round(1000 * y / len(rows)), "label": st["name"]})
+        x, y = sorted(patches)[n - 1]
+        return round(1000 * x / len(rows[0])), round(1000 * y / len(rows))
 
     def do_fill(self, st):
         it = yield from self.find(st["on"], st.get("near"))
         yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"], **{k: True for k in ("submit", "replace") if st.get(k)}}, refuse=bool(st.get("refuse")))
 
     def do_type(self, st):
-        yield from self.call("type_text", {"text": st["text"]})
+        yield from self.call("type_text", {"text": st["text"], **({"submit": True} if st.get("submit") else {})})
 
     def do_choose(self, st):
         it = yield from self.find(st["on"])

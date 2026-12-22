@@ -124,6 +124,8 @@ def report(results, opt):
                 guards[g] = guards.get(g, 0) + 1
     print(f"{opt.model}: {sum(r['ok'] for r in results)}/{len(results)} passed · per scenario {sum(r['steps'] for r in results) / n:.1f} steps, "
           f"{sum(r['secs'] for r in results) / n:.1f} s · tokens in {tokens['in']:,} (cached {tokens['cached']:,}), out {tokens['out']:,} ≈ ${cost:.2f}")
+    if turns and not tokens["in"] and not opt.scripted:
+        print("(the API did not say how many tokens it took, so the cost is not in there)")
     if turns:
         print(f"the model: {ms / turns / 1000:.1f} s per answer, the slowest {max(m['slowest'] for m in model) / 1000:.1f} s, {again} tries again because it was busy")
     if eyes["looks"] and "cost" in eyes:

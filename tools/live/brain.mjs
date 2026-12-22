@@ -156,7 +156,7 @@ function eyes() {
       }
       if (fits) return this.take(byId);
       const it = pick(now, label);
-      if (it) { const twins = now.items.filter(o => o.role === it.role && o.label === it.label && o.place); return twins.length > 1 ? { error: `${twins.length} elements are called «${it.label}»: say which one with near, e.g. near="${twins[0].place}"` } : this.take(it); }
+      if (it) { const same = now.items.filter(o => o.role === it.role && o.label === it.label), twins = same.filter(o => o.place); if (it.label === 'icon' && same.length > 1) return { error: `${same.length} icons here have no name: call it by the id of the one you mean` }; return twins.length > 1 ? { error: `${twins.length} elements are called «${it.label}»: say which one with near, e.g. near="${twins[0].place}"` } : this.take(it); }
       const off = anywhere(); if (off) return this.take(off);
       const words = w.split(' ').filter(x => x.length > 2), close = now.items.filter(o => !PASSIVE.has(o.role) && words.some(x => low(o.label).includes(x))).slice(0, 4).map(o => o.name);
       return { error: `nothing is called «${w}» on this page` + (close.length ? '. Close to it: ' + close.join(', ') : '') };
@@ -258,6 +258,17 @@ class World {
     p.uid = one?.uid; if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(p.jpeg, 'base64'));
     return [{ result: p.about, picture: p.jpeg }, 0];
   }
+  /// Look.pair: before and after a click, side by side
+  async pair(a, b, it) {
+    const jpeg = await this.easel.evaluate(async ({ pics, area, it }) => {
+      const small = it && Math.max(it.w, it.h) < 80, X = small ? Math.max(area.x, it.x - it.w / 2 - 10) : area.x, Y = small ? Math.max(area.y, it.y - it.h / 2 - 10) : area.y, W = small ? it.w + 20 : area.w, H = small ? it.h + 20 : area.h;
+      const k = Math.min(4, 374 / W, 240 / H), c = document.createElement('canvas'), g = c.getContext('2d'), room = Math.max(W * k, 74); c.width = 2 * room + 24; c.height = H * k + 30; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      for (const [n, pic] of pics.entries()) { const img = await createImageBitmap(await (await fetch('data:image/jpeg;base64,' + pic)).blob()), s = img.width / area.w, x = 6 + n * (room + 12), tag = ['before', 'after'][n]; g.fillStyle = '#ffe400'; g.fillRect(x, 2, 14 + 9 * tag.length, 18); g.fillStyle = '#000'; g.font = 'bold 15px Helvetica, Arial'; g.fillText(tag, x + 4, 16); g.drawImage(img, (X - area.x) * s, (Y - area.y) * s, W * s, H * s, x, 22, W * k, H * k); }
+      return c.toDataURL('image/jpeg', 0.6).split(',')[1];
+    }, { pics: [a.jpeg, b.jpeg], area: a.area, it });
+    if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}-pair.jpg`, Buffer.from(jpeg, 'base64'));
+    return { result: 'the same place before and after a click', picture: jpeg };
+  }
   /// Agent.newLook: what was clicked, when it looks different now
   async newLook() {
     const b = this.before; if (!b || this.alert) return null;
@@ -270,7 +281,7 @@ class World {
   }
 
   /// Agent.perform for everything that is not answer, ask or done: [response, how long to let the page settle]
-  async act(name, a, gate, several = () => null) {
+  async act(name, a, gate, several = () => null, see = null) {
     const page = this.page, js = (f, x) => page.evaluate(f, x);
     if (this.alert && name === 'click') {
       const yes = /^ok$/i.test(a.label || '') || this.map.items[a.id - 1]?.label === 'OK', d = this.alert; this.alert = null; await (yes ? d.accept() : d.dismiss()); return [{ result: `pressed btn "${yes ? 'OK' : 'Cancel'}"` }, 1];
@@ -279,6 +290,10 @@ class World {
     switch (name) {
       case 'look': return this.picture(+a.id || 0, a.page);
       case 'click': {
+        const pic = LIVE && PICTURES && a.x === undefined && a.label && this.map.items[a.id - 1];                          // Agent.drawnPlace
+        if (pic?.role === 'img' && !/^photo/.test(a.label) && !pic.label.toLowerCase().includes(a.label.toLowerCase()) && !this.map.items.some(i => i.label.toLowerCase().includes(a.label.toLowerCase()))) {
+          const [p] = await this.picture(a.id), { at } = await see(p, `Where is «${a.label}»?`); if (at) a = { ...a, x: at.x, y: at.y };
+        }
         if (a.x !== undefined && a.y !== undefined) {      // a place on the picture: a seat, a pin on a map
           const on = this.map.items[a.id - 1], p = this.seen, r = p?.area && (!on || !p.uid || p.uid === on.uid) ? p.area : on && { x: on.x - on.w / 2, y: on.y - on.h / 2, w: on.w, h: on.h };
           if (!r) return [{ error: p && !p.area ? 'that was a sheet of cut-outs: click by the number above the one you want, as id, without x and y' : 'x and y are a place on the picture you looked at last: call look with an id or page=true first' }, 0];
@@ -294,6 +309,11 @@ class World {
       }
       case 'type_text': {
         const text = String(a.text ?? '');
+        if (!a.id && !a.label && !this.blank) {
+          const fields = this.map.items.filter(i => /^(input|textarea|combo)$/.test(i.role) && !i.name.includes('[disabled]')), takes = await js(() => { const e = document.activeElement; return !!e && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(e.tagName) || e.isContentEditable); });
+          if (!takes && fields.length > 1) return [{ error: 'no field has the focus, so the text would go nowhere. Say which one with label: ' + fields.slice(0, 5).map(i => `«${i.label}»`).join(', ') }, 0];
+          if (!takes && fields.length) a = { ...a, label: fields[0].label };
+        }
         if (a.id || a.label) {
           const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
           if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
@@ -405,6 +425,7 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
 /// The words as 16 kHz speech, made once and then kept: people talk to Mousify, and the way it hears them is part of the test.
 /// The voice reads out everything it gets, a wish about how to say it, too: so it gets nothing but the command.
 async function speech(text) {
+  if (SCRIPTED) return Buffer.from(Int16Array.from({ length: 16000 }, (_, i) => i % 80 < 40 ? 4000 : -4000).buffer);       // any sound will do
   mkdirSync(VOICE, { recursive: true }); const file = `${VOICE}/${createHash('sha1').update('only the words: ' + text).digest('hex').slice(0, 12)}.pcm`; if (existsSync(file)) return readFileSync(file);
   for (let n = 1; ; n++) {
     const o = await generate('gemini-3.8-flash-tts', { contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } });
@@ -473,8 +494,10 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
 
 const ARABIC = Object.fromEntries('بb پb تt ثt طt جj چj حh هh خk كk قk دd ضd ذd رr زz ظz سs صs شs غg گg فf ڤf لl مm نn وw يy'.split(' ').map(x => [x[0], x[1]]));
 const LATIN = 'kh>k gh>g sh>s ch>s th>t dh>d ph>f ck>k ce>se ci>si cy>sy ge>je gi>ji gy>jy c>k q>k x>ks p>b v>f'.split(' ').map(x => x.split('>'));
-const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اول أول اخر آخر تاني التاني التانية ' +
+const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل ' +
   'the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my').split(' '));
+const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة ' +
+  'last first second third latest newest oldest recent cheapest biggest largest smallest next previous top').split(' '));
 function sound(w) {
   w = w.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''); let s = '';
   if (/[\u0600-\u06ff]/.test(w)) w = [...w].map(c => ARABIC[c] || '').join(''); else for (const [a, b] of LATIN) w = w.replaceAll(a, b);
@@ -491,6 +514,7 @@ function sounds(text, spoken) {
   return all;
 }
 function rivals(chosen, others, said) {
+  if (said.toLowerCase().split(/\P{L}+/u).some(w => PICKS.has(w))) return [];
   const s = sounds(said, true), own = sounds(chosen), hit = [...own].filter(w => s.has(w) || [...s].some(x => x.length > 3 && x.startsWith(w))), key = x => [...x].sort().join(), seen = new Set([key(own)]);
   return !hit.length ? [] : others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
 }
@@ -506,6 +530,13 @@ function questionCue(s) {
   if (w.some(x => ['هل', 'قديش', 'قدّيش', 'قلي', 'قللي', 'قوللي', 'خبرني'].includes(x))) return 'strong';
   if (w.some(x => ['شو', 'شنو', 'كم', 'مين', 'وين', 'ليش', 'ليه', 'فهمني'].includes(x))) return 'weak';
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
+}
+
+/// Agent.claims: does an answer say that something was done?
+function claims(text) {
+  const t = text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');
+  return /(^|[^ء-ي])(?<!ما )(تم|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
+    || /^(done\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\b)/.test(t);
 }
 
 function changes(a, b) {
@@ -537,7 +568,7 @@ class Agent {
     this.sent = m.text; const t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
       const { calls, said } = await b.next(); t.aloud = said.trim(); if (said) t.trail.push(`(aloud) ${t.aloud}`);
-      if (VOICE && !t.steps) { t.request = t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
+      if (VOICE) { t.request = t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
       if (!calls.length) {
         if ((!t.steps || t.stuck) && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
         if (t.aloud) { t.end = /[?؟]$/.test(t.aloud) ? 'ask' : 'answer'; t.result = `you ${t.end}ed: ${t.aloud}`; t.guards.push('talked'); } else t.end = 'nothing';      // the app shows what was said
@@ -571,7 +602,7 @@ class Agent {
         if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); await this.brain.rest(out); }
         return;
       }
-      w.last = null; w.before = null; const was = w.map; let [r, s] = await w.act(c.name, a, k => k < 2 || approve, it => this.several(it, t)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; w.before = null; const was = w.map; let [r, s] = await w.act(c.name, a, k => k < 2 || approve, it => this.several(it, t), (p, q) => this.brain.see(p, q)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
       if (LIVE && r.picture) {
         const { at, ...told } = await this.brain.see(r, a.question || t.target, !w.seen.area), there = at && w.at(at, w.seen.area); r = told;
         if (there) r.element = `${w.map.items.indexOf(there) + 1} ${there.name}`; else if (at) r.point = `x=${at.x} y=${at.y}`;
@@ -586,6 +617,7 @@ class Agent {
       if (a.finish === true && !r.error) {
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
+          : w.last?.label === 'icon' ? ['an icon without a name', 'Not finished yet: that icon has no name. See what it did first.']
           : LIVE && t.acted > 1 ? ['several steps', 'Not finished yet: after several steps look at the new screen first. Then go on, or end with done.']
           : c.name === 'click' ? await this.after(was) : null;
         if (!why) { t.end = 'finish'; t.result = 'done: ' + r.result; return; }
@@ -599,7 +631,7 @@ class Agent {
       const look = still ? await w.newLook() : null, icon = w.last?.label === 'icon' && w.seen && !w.seen.area && last.args.label;
       if (look) {
         end.look = 'it looks different now: see the picture'; if (!LIVE) { end.picture = look.jpeg; w.seen = look; }
-        else end.look = 'it looks different now: ' + (await this.brain.see({ result: look.about, picture: look.jpeg }, `«${last.args.label || t.target}» was just clicked here. What shows now what that did: what is chosen, filled, open or written there?`)).seen;
+        else end.look = 'it looks different now: ' + (await this.brain.see(await w.pair(w.before, look, w.last), 'What changed?', true)).seen;
         t.trail.push('   = ' + end.look);
       }
       if (m.text !== this.sent) {
@@ -610,6 +642,7 @@ class Agent {
       } else {
         end.screen = 'unchanged'; t.still = look ? 0 : t.still + 1;
         if (t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); }
+        else if (last.name === 'type_text') end.warning = "nothing on the screen changed. Don't type it again: check the field first, and don't say that it's done unless it is.";
         else if (!look && w.last) end.warning = this.noEffect;
         else if (!look && w.before) end.warning = 'nothing changed, on the picture neither: there is nothing to click at that place. Look again.';
       }
@@ -627,6 +660,7 @@ class Agent {
     const no = front ? once('closes the tab', `Something is open on the page itself: ${front}. When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, without agreeing to anything. Only if they mean the whole tab, make the same call again.`)
       : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in Syrian Arabic and call ${c.name} again.`) : null;
     if (no) return no;
+    if (c.name === 'answer' && !t.acted && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', "You say that you did it, but in this request you have not clicked, typed or opened anything yet. Do it now, or say plainly that it isn't done."); if (none) return none; }
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }

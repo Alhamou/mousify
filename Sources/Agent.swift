@@ -623,7 +623,7 @@ final class Agent {
             if let look {
                 r["look"] = "it looks different now"
                 if Engine.current.sees { r["look"] = "it looks different now: see the picture"; last["picture"] = look.jpeg; seen = look }
-                else if let now = eyes(look, "«\(atPress?.called ?? target)» was just clicked here. What shows now what that did: what is chosen, filled, open or written there?").words["seen"] { r["look"] = "it looks different now: \(now)" }
+                else if let was = before, let now = eyes(Look.pair(was, look, lastItem?.rect), "What changed?").words["seen"] { r["look"] = "it looks different now: \(now)" }
                 Log.d("  👁 it looks different now (\(look.jpeg.count / 1024) KB)")
             }
             if let m, m.hash != lastSentHash {
@@ -649,6 +649,8 @@ final class Agent {
                     r["warning"] = "\(unchangedRun) actions in a row had no visible effect. Don't repeat them and don't wander " +
                         "(back, reload, side menus): answer with what you found so far, or ask the user."
                     guards.append("no-effect warning")
+                } else if last["name"] as? String == "type_text" {
+                    r["warning"] = "nothing on the screen changed. Don't type it again: check the field first, and don't say that it's done unless it is."
                 } else if look == nil, lastItem != nil {
                     r["warning"] = noEffect
                 } else if look == nil, before != nil {
@@ -684,7 +686,8 @@ final class Agent {
     private func noteUnderstanding(_ c: LiveSession.Call) {
         let a = c.args
         func str(_ k: String) -> String { (a[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        if steps == 1 { request = DispatchQueue.main.sync { ui.heard }; cue = Agent.questionCue(request) }
+        let heard = DispatchQueue.main.sync { ui.heard }                                                // the end of a transcript may come after the first call
+        if heard.unicodeScalars.starts(with: request.unicodeScalars) { request = heard; cue = Agent.questionCue(heard) }
         if intent.isEmpty, !str("intent").isEmpty {
             intent = str("intent"); Log.d("  💡 \(intent)")
             let shown = intent
@@ -718,6 +721,9 @@ final class Agent {
            text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
             return ("wrong language", "The user speaks Arabic. Write it in Syrian Arabic and call \(c.name) again.")
         }
+        if c.name == "answer", acted == 0, cue == .none, Agent.claims(c.args["text"] as? String ?? ""), warned.insert("nothing was done").inserted {
+            return ("nothing was done", "You say that you did it, but in this request you have not clicked, typed or opened anything yet. Do it now, or say plainly that it isn't done.")
+        }
         if c.name == "done", isQuestion, steps > 1, refusals < 2 {     // done as the only call = chatter / "not for me"
             refusals += 1
             return ("done on a question",
@@ -725,6 +731,14 @@ final class Agent {
                     "with what you found (say plainly if you could not find it or are not sure), or ask.")
         }
         return nil
+    }
+
+    /// Whether an answer says that something was done: «ضفتها عالسلة», "Added it".
+    static func claims(_ text: String) -> Bool {
+        let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
+        let verbs = "تم|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت"
+        return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
+            || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
     }
 
     /// «سكّر هالشباك» means the notice on the page, not the tab behind it. What is open there, when the call would close the tab.
@@ -756,6 +770,9 @@ final class Agent {
         if s >= .nav {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
+        }
+        if lastItem?.label == "icon" {
+            return ("an icon without a name", "Not finished yet: that icon has no name. See what it did first.")
         }
         if !Engine.current.thinks, acted > 1 {
             return ("several steps", "Not finished yet: after several steps look at the new screen first. Then go on, or end with done.")
@@ -930,8 +947,8 @@ final class Agent {
 
         case "click":
             guard let m = map else { return (["error": "no window"], .none) }
-            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
-            if let x = Agent.number(a["x"]), let y = Agent.number(a["y"]) {        // a place on the picture: a seat, a pin on a map
+            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false, drawn = drawnPlace(a, in: m)
+            if let x = Agent.number(a["x"]) ?? drawn?.x, let y = Agent.number(a["y"]) ?? drawn?.y {        // a place on the picture: a seat, a pin on a map
                 let on = Agent.number(a["id"]).flatMap { i in m.items.first { Double($0.id) == i } }
                 guard let p = Look.point(x, y, on: seen, or: on, page: m.tree.page?.el) else {
                     return (["error": seen?.isSheet == true ? "that was a sheet of cut-outs: click by the number above the one you want, as id, without x and y"
@@ -983,6 +1000,10 @@ final class Agent {
                 let (found, why) = resolve(a, in: m)
                 guard let found else { return (["error": why], .none) }
                 it = found
+            } else if let m = map, m.tree.page != nil, let focus = AX.attr(AX.appElement(m.app), kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }), !AX.takesText(focus) {
+                let fields = m.items.filter { Screen.typed.contains($0.role) && m.tree.isInPage($0) && !$0.marks.contains("disabled") }       // the page would swallow it
+                if fields.count > 1 { return (["error": "no field has the focus, so the text would go nowhere. Say which one with label: " + fields.prefix(5).map { "«\($0.label)»" }.joined(separator: ", ")], .none) }
+                it = fields.first
             }
             let field = it ?? map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }
             if field?.role == "password" || Safety.looksSecret(field?.label ?? "") { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
@@ -1174,7 +1195,8 @@ final class Agent {
         }
         if fits { return (byId, "") }
         if let it = m.tree.pick(want) {
-            let twins = m.items.filter { $0.role == it.role && $0.label == it.label && !$0.place.isEmpty }
+            let same = m.items.filter { $0.role == it.role && $0.label == it.label }, twins = same.filter { !$0.place.isEmpty }
+            if it.label == "icon", same.count > 1 { return (nil, "\(same.count) icons here have no name: call it by the id of the one you mean") }
             if twins.count > 1 { return (nil, "\(twins.count) elements are called «\(it.label)»: say which one with near, e.g. near=\"\(twins[0].place)\"") }
             if let id { Log.d("  🔧 id \(id) → \(it.id) (label «\(want)»)") }
             return (it, "")
@@ -1183,6 +1205,16 @@ final class Agent {
         let words = want.split(separator: " ").filter { $0.count > 2 }
         let close = m.items.filter { i in !Screen.passive.contains(i.role) && words.contains { low(i.label).contains($0) } }.prefix(4).map(\.name)
         return (nil, "nothing is called «\(want)» on this page" + (close.isEmpty ? "" : ". Close to it: " + close.joined(separator: ", ")))
+    }
+
+    /// «1F» on the seating plan, «Beirut» on the map: the model names a thing on a picture by the picture's id. Where that is,
+    /// from 0 to 1000 across and down, the eyes can tell.
+    private func drawnPlace(_ a: [String: Any], in m: ScreenMap) -> CGPoint? {
+        guard Look.on, !Engine.current.sees, a["x"] == nil, let what = a["label"] as? String, !what.isEmpty, let id = Agent.number(a["id"]),
+              let it = m.items.first(where: { Double($0.id) == id && $0.role == "img" }), !it.label.lowercased().contains(what.lowercased()), !what.hasPrefix("photo"), m.tree.pick(what) == nil,
+              let picture = Look.take(it.id, page: false, of: m).0 else { return nil }
+        seen = picture
+        return eyes(picture, "Where is «\(what)»?").at
     }
 
     /// The item as it is right now, scrolled into view. Pages rebuild their elements all the time: if this one is gone, its

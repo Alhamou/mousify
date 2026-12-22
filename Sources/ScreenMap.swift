@@ -91,6 +91,7 @@ enum AX {
         var b: DarwinBoolean = false
         return AXUIElementIsAttributeSettable(e, k as CFString, &b) == .success && b.boolValue
     }
+    static func takesText(_ e: AXUIElement) -> Bool { ["AXTextField", "AXTextArea", "AXComboBox"].contains(role(e)) || settable(e, kAXValueAttribute) }
     static func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
     static func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute) ?? "" }
 
@@ -411,6 +412,8 @@ enum Screen {
     static let windowButtons = ["AXCloseButton": "close window", "AXMinimizeButton": "minimize window", "AXFullScreenButton": "full screen", "AXZoomButton": "zoom window"]
     static let pressable: Set<String> = ["btn", "link", "check", "radio", "select", "menu", "tab", "mbar", "mitem", "toggle", "combo"]
     static let fields: Set<String> = ["input", "textarea", "search", "combo", "select", "slider", "stepper", "date", "password"]   // they hold a value
+    /// Roles that text is typed into.
+    static let typed: Set<String> = ["input", "search", "textarea", "combo"]
     static let passive: Set<String> = ["text", "img", "h", "row", "cell", "busy"]
     static let maxItems = 320
     /// Unnamed icons whose effect we saw, or that were recognised on a picture: shown with that name from then on. It is the

@@ -16,9 +16,10 @@ It never talks back. Answers, questions and approvals appear in a small black pa
 ## Features
 
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
+- **Understands first, then acts.** Before the first step the model has to say what you want, on which item, and when it is done. When a name fits two items ("cancel Samer's order", and there are two), Mousify makes it ask instead of taking the first one. It never ends on a dialog that has just opened, and a question ends with an answer, in your language.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
 - **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. Typical cost is about 1 cent per command or less.
-- **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them `gemini-3.8-flash` looks and tells them what is where.
+- **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them a small model (`gemini-3.5-flash-lite`, about a second) looks and tells them what is where.
 - **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the panel or from the menu bar. When a browser is already in front, Mousify stays in it.
 - **Three engines** you can switch at any time:
   - Gemini Live (fast, the default).
@@ -96,7 +97,7 @@ Switch from the panel's shield menu or the menu-bar menu (section "Engine"). The
 | Engine | Model | How it works | Key |
 |---|---|---|---|
 | Fast (default) | `gemini-3.8-live` | Live WebSocket, server-side voice detection, no thinking. Under 1 s per step. | `GEMINI_API_KEY` |
-| Smart | `gemini-3.8-flash` | Regular API with brief thinking. Speech is detected on the Mac and sent as audio. About 2–3 s per step. | `GEMINI_API_KEY` |
+| Smart | `gemini-3.8-flash` | Regular API with brief thinking. Speech is detected on the Mac and sent as audio. Usually 3 to 10 s per step. | `GEMINI_API_KEY` |
 | GPT | `gpt-realtime-2.1-mini` | OpenAI Realtime WebSocket, text output. Cheapest, but noticeably weaker at multi-step tasks in our tests. | `OPENAI_API_KEY` |
 
 ## How it works
@@ -140,6 +141,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Panel.swift` | the floating panel (SwiftUI) |
 | `Sources/GhostCursor.swift` | the on-screen pointer |
 | `Sources/Safety.swift` | safety modes, risk words (EN/AR), secret-field guard |
+| `Sources/Names.swift` | whether what was said («سامر») fits several names on screen ("Samer …"), by sound |
 | `Sources/Prompt.swift` | system prompt and tool declarations |
 | `Sources/Config.swift` | models, key lookup, log |
 | `tools/make-icon.swift` | draws `assets/icon-1024.png` |

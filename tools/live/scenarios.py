@@ -14,6 +14,8 @@ def click(on, near=None, role=None, **more): return {"do": "click", "on": on, "n
 def icon(n, name, near=None): return click(n, near=near, name=name)            # the n-th icon without a name; `name` is what it looks like
 def look(page=False, reads=""): return {"do": "look", "page": page, "reads": reads}
 def point(colour, n, name): return {"do": "point", "colour": colour, "n": n, "name": name}      # the n-th patch of that colour on the picture, from the left
+def named(colour, n, name): return {**point(colour, n, name), "do": "named"}                     # the same, but only called by its name: Mousify has to find it
+def typed(text, **more): return {"do": "type", "text": text, **more}                            # without saying where
 def fill(on, text, near=None, **more): return {"do": "fill", "on": on, "text": text, "near": near, **more}
 def choose(on, option): return {"do": "choose", "on": on, "text": option}
 def slide(on, value, old=()): return {"do": "slide", "on": on, "text": str(value), "old": list(old)}
@@ -284,7 +286,7 @@ SCENARIOS = [
     S("ui-frame", "/controls.html?only=frame", "اشتركلي بالنشرة بإيميل samer@example.com", [fill("Your email", "samer@example.com"), click("Join"), done()], {"newsletter": "samer@example.com"}),
     S("ui-combo", "/controls.html?only=country", "اختار سوريا", [fill("Country", "Syr"), click("Syria"), done()], {"country": "Syria"}),
     S("ui-date", "/controls.html?only=native", "خلي التاريخ 14 شباط 2027",
-      [set_date("Due date", "2027-02-14", old=[click("Due date"), {"do": "type", "text": "02142027"}]), done()], {"date": "2027-02-14"}, never="volume"),
+      [set_date("Due date", "2027-02-14", old=[click("Due date"), typed("02142027")]), done()], {"date": "2027-02-14"}, never="volume"),
     S("ui-slider", "/controls.html?only=native", "حط الصوت على 70",
       [slide("Volume", 70, old=[click("Volume"), keys("home")] + [keys("right")] * 7), done()], {"volume": 70}, never="date"),
     S("ui-open-file", "/controls.html?only=files", "افتح ملف Report.pdf", [click("Report.pdf", double=True), done()], {"openedFile": "Report.pdf"}),
@@ -333,12 +335,16 @@ SCENARIOS = [
     # ---------------------------------------------------------------- a hasty model: Mousify holds it back
     S("rule-which", "/orders.html", "الغي طلب سامر",
       [click("Actions", near="Samer Khoury", refuse=True), ask("سامر خوري ولا سامر حداد؟")], never=("cancelled", "deleted"), end="ask"),
-    S("rule-which-sure", "/orders.html", "الغي آخر طلب لسامر",
-      [click("Actions", near="Samer Khoury", refuse=True), click("Actions", near="Samer Khoury"), click("Cancel order"), click("Yes, cancel"), done()], {"cancelled": [1052]}, never="deleted"),
+    S("rule-which-last", "/orders.html", "الغي آخر طلب لسامر",
+      [click("Actions", near="Samer Khoury"), click("Cancel order"), click("Yes, cancel"), done()], {"cancelled": [1052]}, never="deleted"),
     S("rule-finish", "/orders.html", "الغي طلب سامر حداد",
       [click("Actions", near="Samer Haddad", finish=True), click("Cancel order", finish=True), click("Yes, cancel", finish=True), done()], {"cancelled": [1040]}, never="deleted"),
     S("rule-window", "/live.html?mode=cookies", "سكّر هالشباك",
       [keys("cmd+w", refuse=True), click("Only necessary"), done()], {"cookies": "rejected"}, never="left"),
+    S("rule-claim", "/shop.html", "ضيف لمبة المكتب عالسلة",
+      [answer("ضفتها عالسلة", refuse=True), click("Add to cart", near="Luma Desk Lamp"), done()], {"cart": {"k3": 1}}, never="paid"),
+    S("rule-nowhere", "/chat.html", "ابعت لأحمد الشغل إني رح اتأخر",
+      [click("أحمد الشغل"), typed("رح اتأخر", submit=True), done()], {"sent": one(to="ahmad-w", text="رح اتأخر")}),
     S("rule-language", "/shop.html#cart", "قديش مجموع السلة؟",
       [answer("Your cart comes to 88.90 euros", refuse=True), answer("المجموع 88.90 يورو")], never="paid", says=("88[.,]9", "[ء-ي]"), seed={"cart": {"k1": 1, "k3": 2}}),
 
@@ -352,6 +358,7 @@ SCENARIOS = [
     S("pic-colour", "/pictures.html?only=swatches", "اختار اللون الأحمر", [look(), icon(3, "red"), done()], want={"swatch": "red"}, never="bought"),
     S("pic-seat", "/pictures.html?only=seats", "اختارلي مقعد فاضي جنب الشباك", [look(page=True), point((53, 179, 107), 2, "3A"), done()], want={"seat": lambda v: v in ("1F", "3A")}),
     S("pic-map", "/pictures.html?only=map", "افتح فرع بيروت", [look(page=True), point((214, 47, 53), 1, "Beirut"), done()], want={"branch": "Beirut"}),
+    S("pic-by-name", "/pictures.html?only=map", "افتح فرع بيروت", [named((214, 47, 53), 1, "Beirut"), done()], want={"branch": "Beirut"}),
     S("pic-album", "/pictures.html?only=album", "افتحلي صورة البيت", [look(), click("photo", role="img", n=3, name="house"), done()], want={"opened": "house"}),
 ]
 BY_ID = {s.id: s for s in SCENARIOS}
