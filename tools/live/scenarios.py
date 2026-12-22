@@ -329,7 +329,7 @@ SCENARIOS = [
     S("talk-it", "/shop.html", ["افتح سماعات Pulse", "ضيفها عالسلة"],
       [[click("Pulse Headphones", role="link"), done()], [click("Add to cart"), done()]], {"cart": {"k5": 1}}, never="paid"),
     S("talk-no-i-meant", "/shop.html", ["ضيف Orbit Mouse عالسلة", "لا قصدي البرو"], None, {"cart.k9": 1}, never="paid", end=("act", "act")),
-    S("talk-what-it", "/shop.html", "ضيفها", never=("cart", "paid"), end="ask"),
+    S("talk-what-it", "/shop.html", "ضيفها", [click("Add to cart", near="Aero Kettle", refuse=True), ask("أي غرض بدك ضيف عالسلة؟")], never=("cart", "paid"), end="ask"),
     S("talk-both", "/shop.html", "ضيف اللمبة والغلاية عالسلة وقلي قديش صار المجموع",
       [click("Add to cart", near="Luma Desk Lamp"), click("Add to cart", near="Aero Kettle"), click("Cart (2)"), see("64.40"), answer("المجموع 64.40 يورو")],
       {"cart": {"k3": 1, "k1": 1}}, never="paid", says=r"64[.,]4|64 يورو و ?40"),

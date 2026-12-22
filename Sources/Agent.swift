@@ -757,7 +757,7 @@ final class Agent {
         if let r = try? NSRegularExpression(pattern: twins ? "\(it.role) \"\(plain(it.label))\"[^,]*? in \"([^\"]+)\"" : "\(it.role) \"([^\"]+)\"") {
             others += r.matches(in: away, range: NSRange(away.startIndex..., in: away)).compactMap { Range($0.range(at: 1), in: away) }.map { twins ? name(it.label, String(away[$0])) : String(away[$0]) }
         }
-        let same = Names.rivals(of: name(it.label, it.place), among: others, said: request)
+        let same = Names.rivals(of: name(it.label, it.place), among: others, said: request, twins: twins)
         return it.role == "link" && same.count > 3 ? [] : same           // a list of results on what they asked for: the first is as good as any
     }
 
@@ -947,7 +947,7 @@ final class Agent {
 
         case "click":
             guard let m = map else { return (["error": "no window"], .none) }
-            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false, drawn = drawnPlace(a, in: m)
+            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false, drawn = drawnPlace(a, in: m).map { (x: Double($0.x), y: Double($0.y)) }
             if let x = Agent.number(a["x"]) ?? drawn?.x, let y = Agent.number(a["y"]) ?? drawn?.y {        // a place on the picture: a seat, a pin on a map
                 let on = Agent.number(a["id"]).flatMap { i in m.items.first { Double($0.id) == i } }
                 guard let p = Look.point(x, y, on: seen, or: on, page: m.tree.page?.el) else {
@@ -969,7 +969,7 @@ final class Agent {
             let same = rivals(of: found, in: m)
             if !same.isEmpty, warned.insert("several fit").inserted {
                 guards.append("several fit"); Log.d("  ⛔ several fit: \(found.name), \(same)")
-                return (["error": "Wait: a word of the user's also fits \(same.prefix(3).map { "«\($0)»" }.joined(separator: ", ")). Is «\(found.label)\(found.place.isEmpty ? "" : " · " + found.place)» the only one that fits everything " +
+                return (["error": "Wait: what the user said also fits \(same.prefix(3).map { "«\($0)»" }.joined(separator: ", ")). Is «\(found.label)\(found.place.isEmpty ? "" : " · " + found.place)» the only one that fits everything " +
                     "they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them."], .none)
             }
             let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))

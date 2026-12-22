@@ -10,9 +10,9 @@ enum Names {
     private static let latin: [(String, String)] = [
         ("kh", "k"), ("gh", "g"), ("sh", "s"), ("ch", "s"), ("th", "t"), ("dh", "d"), ("ph", "f"), ("ck", "k"), ("ce", "se"), ("ci", "si"), ("cy", "sy"),
         ("ge", "je"), ("gi", "ji"), ("gy", "jy"), ("c", "k"), ("q", "k"), ("x", "ks"), ("p", "b"), ("v", "f")]
-    /// Words that name nothing, though they sound like a name: «هاد» and "Haddad".
+    /// Words that name nothing, though some sound like a name: «هاد» and "Haddad".
     private static let small: Set<String> = Set("""
-        من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل \
+        من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اي ايه أيوه ايوه نعم لا تمام \
         the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     /// Words that single one out without naming it: «آخر طلب لسامر».
@@ -43,15 +43,23 @@ enum Names {
 
     /// Which of `others` fit what the user said as well as `chosen` does. «طلب سامر»: Samer Khoury was chosen, but there is Samer
     /// Haddad. When only one of them is named in full («Orbit Mouse», and there is an Orbit Mouse Pro), it is that one.
-    static func rivals(of chosen: String, among others: [String], said: String) -> [String] {
+    /// `twins`: the same button in every row, which «ضيفها» alone doesn't tell apart.
+    static func rivals(of chosen: String, among others: [String], said: String, twins: Bool = false) -> [String] {
         if said.lowercased().split(whereSeparator: { !$0.isLetter }).contains(where: { picks.contains(String($0)) }) { return [] }
         let s = sounds(said, spoken: true), own = sounds(chosen)
         let hit = own.filter { w in s.contains(w) || s.contains { $0.count > 3 && $0.hasPrefix(w) } }          // Sep, September
-        if hit.isEmpty { return [] }
         var seen: Set<Set<String>> = [own]
+        if hit.isEmpty { return twins && onlyDeed(said) ? others.filter { seen.insert(sounds($0)).inserted } : [] }
         return others.filter { o in
             let theirs = sounds(o)
             return hit.isSubset(of: theirs) && (!own.isSubset(of: theirs) || !theirs.subtracting(own).isDisjoint(with: s)) && seen.insert(theirs).inserted
         }
+    }
+
+    /// «ضيفها», "delete it": something to do, and not a word about what to do it with.
+    static func onlyDeed(_ said: String) -> Bool {
+        let all = said.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init), told = all.filter { !small.contains($0) }
+        guard told.count == 1, let word = told.first, let last = all.last else { return false }
+        return UIModel.isArabic(word) ? !word.hasPrefix("ال") && ["ها", "ه", "و", "هن", "هم"].contains { word.hasSuffix($0) } : ["it", "this", "that", "them"].contains(last)
     }
 }

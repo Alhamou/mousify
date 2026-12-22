@@ -517,7 +517,7 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
 
 const ARABIC = Object.fromEntries('بb پb تt ثt طt جj چj حh هh خk كk قk دd ضd ذd رr زz ظz سs صs شs غg گg فf ڤf لl مm نn وw يy'.split(' ').map(x => [x[0], x[1]]));
 const LATIN = 'kh>k gh>g sh>s ch>s th>t dh>d ph>f ck>k ce>se ci>si cy>sy ge>je gi>ji gy>jy c>k q>k x>ks p>b v>f'.split(' ').map(x => x.split('>'));
-const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل ' +
+const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اي ايه أيوه ايوه نعم لا تمام ' +
   'the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my').split(' '));
 const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة ' +
   'last first second third latest newest oldest recent cheapest biggest largest smallest next previous top').split(' '));
@@ -536,10 +536,12 @@ function sounds(text, spoken) {
   }
   return all;
 }
-function rivals(chosen, others, said) {
+const onlyDeed = said => { const all = said.toLowerCase().split(/\P{L}+/u).filter(Boolean), told = all.filter(w => !SMALL.has(w)); return told.length === 1 && (ARABIC_TEXT.test(told[0]) ? !told[0].startsWith('ال') && /(ها|ه|و|هن|هم)$/.test(told[0]) : /^(it|this|that|them)$/.test(all.at(-1))); };
+function rivals(chosen, others, said, twins) {
   if (said.toLowerCase().split(/\P{L}+/u).some(w => PICKS.has(w))) return [];
   const s = sounds(said, true), own = sounds(chosen), hit = [...own].filter(w => s.has(w) || [...s].some(x => x.length > 3 && x.startsWith(w))), key = x => [...x].sort().join(), seen = new Set([key(own)]);
-  return !hit.length ? [] : others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
+  if (!hit.length) return twins && onlyDeed(said) ? others.filter(o => !seen.has(key(sounds(o))) && seen.add(key(sounds(o)))) : [];
+  return others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
 }
 
 // ---------------------------------------------------------------- the rules: Agent.swift
@@ -700,10 +702,10 @@ class Agent {
   several(it, t) {
     const m = this.world.map, name = i => i.place ? `${i.label} · ${i.place}` : i.label, plain = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const away = [...m.glance.matchAll(new RegExp(it.place ? `${it.role} "${plain(it.label)}"[^,]*? in "([^"]+)"` : `${it.role} "([^"]+)"`, 'g'))].map(x => it.place ? `${it.label} · ${x[1]}` : x[1]);
-    const same = rivals(name(it), m.items.filter(i => i.role === it.role && (it.place ? i.label === it.label : !i.place)).map(name).concat(away), t.request);
+    const same = rivals(name(it), m.items.filter(i => i.role === it.role && (it.place ? i.label === it.label : !i.place)).map(name).concat(away), t.request, !!it.place);
     if (!same.length || it.role === 'link' && same.length > 3 || t.warned.several) return null;
     t.warned.several = true; t.guards.push('several fit');
-    return { error: `Wait: a word of the user's also fits ${same.slice(0, 3).map(x => `«${x}»`).join(', ')}. Is «${name(it)}» the only one that fits everything they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them.` };
+    return { error: `Wait: what the user said also fits ${same.slice(0, 3).map(x => `«${x}»`).join(', ')}. Is «${name(it)}» the only one that fits everything they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them.` };
   }
   /// Agent.finishBlocked for a click: did it have an effect, and is that the end of it?
   async after(old) {
