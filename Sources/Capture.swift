@@ -150,7 +150,7 @@ enum Capture {
     /// Everything on the display that the front window is on, without Mousify's own panel.
     static func screen(_ app: NSRunningApplication?) -> (Shot?, String) {
         let all = NSScreen.screens.map { Screen.axRect($0.frame) }, at = app.flatMap(AX.window).flatMap(AX.frame)
-        guard let r = all.first(where: { at.map { a in $0.contains(CGPoint(x: a.midX, y: a.midY)) } ?? true }) ?? all.first, let image = Look.grab(nil, r)?.image else { return (nil, "no picture could be taken of the screen") }
+        guard let r = all.first(where: { s in at.map { a in s.contains(CGPoint(x: a.midX, y: a.midY)) } ?? true }) ?? all.first, let image = Look.grab(nil, r)?.image else { return (nil, "no picture could be taken of the screen") }
         return (Shot(image: image, about: "the whole screen", cut: false), "")
     }
 
