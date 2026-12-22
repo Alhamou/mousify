@@ -63,6 +63,11 @@ def judge(s, records, state, script=None):
         wrong.append(f"{len(records)} of {len(s.say)} commands ended")
     if s.may_ask and records and records[-1].get("end_call") == "ask" and not any(dig(state, p) for p in [*s.want, *s.never]):
         return wrong                                            # it did nothing and asked: careful is fine, too
+    asked = any("approval" in r.get("guards", []) for r in records)
+    if asked and s.approve is None:
+        wrong.append("asked for approval without a reason")
+    if script and not script.trouble and not asked and s.approve is not None:
+        wrong.append("did not ask for approval")
     for i, (r, end) in enumerate(zip(records, s.end)):
         got = r.get("end_call") or r.get("end") or "nothing"
         if got not in ENDS[end] and not (script and script.trouble):
@@ -181,7 +186,7 @@ class Runner:
             return {"id": s.id, "ok": False, "wrong": ["the test page did not open"], "steps": 0, "secs": 0, "log": ""}
         time.sleep(0.4)
         before = os.path.getsize(self.tasks) if os.path.exists(self.tasks) else 0
-        env = {**self.env, "MOUSIFY_AUTO_APPROVE": "yes" if s.approve else "no", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
+        env = {**self.env, "MOUSIFY_AUTO_APPROVE": "no" if s.approve is False else "yes", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
         try:
             p = subprocess.run([opt.bin, *(["--audio", self.speech(s.say[0])] if opt.spoken else ["--text", " || ".join(s.say)]), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

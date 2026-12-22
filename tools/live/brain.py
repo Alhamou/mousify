@@ -77,7 +77,7 @@ class Lane(threading.Thread):
         end = time.time() + 10
         while not self.lab.ready and time.time() < end:
             time.sleep(0.03)
-        records = self.ask({"say": s.say, "approve": s.approve})
+        records = self.ask({"say": s.say, "approve": s.approve is not False})
         for r in records:
             r["end_call"] = r["end"]
         for _ in range(8):                                      # the page's last report may still be on its way

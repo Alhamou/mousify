@@ -35,8 +35,8 @@ enum Actions {
 
     // MARK: clicking
 
-    /// Returns a description of what happened. `real` leaves Accessibility out and uses the mouse, for controls that only
-    /// react to a pointer.
+    /// Returns a description of what happened, "gone" when the page has just drawn it anew: at its place there may be something else
+    /// now. `real` leaves Accessibility out and uses the mouse, for controls that only react to a pointer.
     static func click(_ it: Item, double: Bool = false, right: Bool = false, real: Bool = false) -> String {
         if !double && !right && !real {
             if Screen.pressable.contains(it.role) || it.role == "img" || it.role == "text" && isWebLinkish(it.el) {
@@ -54,7 +54,8 @@ enum Actions {
                 _ = press("cmd+down"); return "opened (selected only this item)"
             }
         }
-        mouseClick(at: it.center, double: double, right: right)
+        guard let r = AX.frame(it.el) else { return "gone" }
+        mouseClick(at: CGPoint(x: r.midX, y: r.midY), double: double, right: right)
         return double ? "double-clicked" : (right ? "right-clicked" : "clicked")
     }
 

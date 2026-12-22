@@ -7,11 +7,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
+import safety from './safety.mjs';
 
 const require = createRequire(import.meta.url), env = process.env;
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
 const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || 'script', LIVE = /live/.test(MODEL), SCRIPTED = MODEL.startsWith('script'), KEY = env.GEMINI_API_KEY || '';
-const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
+const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look')), SAFE = safety(P.safety);
 const VOICE = env.BRAIN_VOICE, HOST = SCRIPTED ? BASE : 'https://generativelanguage.googleapis.com';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const [WIDE, HIGH] = (env.BRAIN_SIZE || '1280x660').split('x').map(Number);      // the part of the window that shows the page
@@ -178,7 +179,7 @@ function eyes(pictures, goesOn) {
       now = collect('here');
       const names = side => { const l = collect(side).items, c = l.filter(o => !PASSIVE.has(o.role) || o.role === 'h').filter(o => o.label && o.label !== 'icon').map(o => o.name); const next = c.slice(24).find(n => goesOn.test(n)); return c.length ? [...c.slice(0, 24), ...(next ? ['…', next] : [])].join(', ') + (c.length > 24 ? ', …' : '') : l.length ? 'only text' : ''; };
       const f = document.activeElement;
-      return { title: document.title, url: location.href, dialog: now.dialog, busy: now.busy, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
+      return { title: document.title, url: location.href, dialog: now.dialog, said: now.said, inDialog: now.inDialog, busy: now.busy, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
     },
     /// Agent.resolve: the element a call means, or why there is none
     resolve({ id, label, near, seen }) {
@@ -330,6 +331,8 @@ class World {
     await Promise.race([press.catch(() => {}), pause(600)]);                       // a browser dialog holds the click until it is answered
   }
 
+  /// Agent.hasDraft
+  draft() { return this.map.items.some(i => i.value && (i.role === 'textarea' || SAFE.composes(i.label))); }
   /// Agent.perform for everything that is not answer, ask or done: [response, how long to let the page settle]
   async act(name, a, gate, several = () => null, see = null) {
     const page = this.page, js = (f, x) => page.evaluate(f, x);
@@ -347,12 +350,12 @@ class World {
         if (a.x !== undefined && a.y !== undefined) {      // a place on the picture: a seat, a pin on a map
           const on = this.map.items[a.id - 1], p = this.seen, r = p?.area && (!on || !p.uid || p.uid === on.uid) ? p.area : on && { x: on.x - on.w / 2, y: on.y - on.h / 2, w: on.w, h: on.h };
           if (!r) return [{ error: p && !p.area ? 'that was a sheet of cut-outs: click by the number above the one you want, as id, without x and y' : 'x and y are a place on the picture you looked at last: call look with an id or page=true first' }, 0];
-          if (!gate(risk(a.label || ''))) return [{ declined: true }, 0];
+          if (!gate(SAFE.name(a.label || ''))) return [{ declined: true }, 0];
           this.before = await this.snap(r, [], ''); await this.hand({ x: r.x + a.x / 1000 * r.w, y: r.y + a.y / 1000 * r.h }, a); return [{ result: `clicked at ${a.x},${a.y}` }, 1];
         }
         const it = await js(x => __mousify.resolve(x), { ...a, seen: !!this.seen }); if (it.error) return [it, 0];
         const fits = several(it); if (fits) return [fits, 0];
-        if (!gate(risk(it.label.startsWith('icon') ? `${it.label} ${a.label || ''}` : it.label, it.dialog?.said))) return [{ declined: true }, 0];
+        if (!gate(a.right ? 0 : SAFE.click(it.label.startsWith('icon') ? `${it.label} ${a.label || ''}` : it.label, { role: it.role, dialog: it.dialog?.said, draft: this.draft() }))) return [{ declined: true }, 0];
         this.last = it; if (PICTURES && ['btn', 'img'].includes(it.role)) this.before = await this.around(it, '');
         await this.hand(it, a);
         return [{ result: `${a.double ? 'double-clicked' : a.right ? 'opened menu' : 'pressed'} ${it.name}` }, it.role === 'link' || a.double ? 2 : 1];
@@ -377,8 +380,8 @@ class World {
               return [{ error: `${it.name} is only a caption and takes no text.${next ? ` Next to it is ${this.map.items.indexOf(next) + 1} ${next.name}: ${field ? 'type there, if that is the right one' : 'click that first, then choose or type in what opens'}` : ''}` }, 0];
             it = await js(x => __mousify.resolve(x), { id: this.map.items.indexOf(next) + 1, label: next.label }); if (it.error) return [it, 0];
           }
-          if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
-          if (!gate(a.submit ? (/message|reply|comment|chat|compose|write|post|رسالة|رد|تعليق|اكتب/i.test(it.label) ? 2 : 1) : 0)) return [{ declined: true }, 0];
+          if (it.role === 'password' || SAFE.secret(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
+          if (!gate(a.submit ? SAFE.enter(it.label, it.dialog?.heading, it.dialog?.said) : 0)) return [{ declined: true }, 0];
           this.last = it; const set = await js(([t, clear]) => __mousify.set(t, clear), [text, !!a.replace]); if (set) return [set.result ? { result: `${set.result} in ${it.role} "${it.label}"` } : set, 1];
         } else if (this.blank) { if (!a.submit) return [{ result: 'typed into focused field' }, 1]; return this.go(text); }
         if (text || !(a.id || a.label)) await page.keyboard.insertText(text); else await page.keyboard.press('Backspace');
@@ -391,7 +394,11 @@ class World {
         this.last = from; const m = page.mouse; await m.move(from.x, from.y); await m.down(); await m.move(to.x, to.y - 5, { steps: 8 }); await m.move(to.x, to.y, { steps: 3 }); await m.up();
         return [{ result: `dragged ${from.name} onto ${to.name}` }, 1];
       }
-      case 'press_keys': return this.keys(String(a.combo || '').toLowerCase().replace(/\s/g, ''));
+      case 'press_keys': {
+        const m = this.map, on = m.items[m.focus - 1], inside = m.dialog && (!on || m.focus > m.inDialog?.[0] && m.focus <= m.inDialog?.[1]);
+        if (!gate(SAFE.keys(String(a.combo || ''), { role: on?.role, label: on?.label, draft: this.draft(), title: inside ? m.dialog : undefined, dialog: inside ? m.said : undefined }))) return [{ declined: true }, 0];
+        return this.keys(String(a.combo || '').toLowerCase().replace(/\s/g, ''));
+      }
       case 'scroll': return [{ result: `scrolled ${a.direction} (${await js(d => __mousify.scroll(d), a.direction)}%)` }, 1];
       case 'scroll_to': return [await js(t => __mousify.show(t), String(a.text || '')) ? { result: `scrolled to "${a.text}"` } : { error: 'text not found on this page' }, 1];
       case 'read_page': return [{ page: await js(() => __mousify.read()) }, 0];
@@ -423,14 +430,6 @@ class World {
     }
     return [{ result: `pressed ${c}` }, 2];
   }
-}
-
-const words = l => new RegExp(l.map(w => /[\u0600-\u06ff]/.test(w) ? `(?<![\\u0600-\\u06ff])(ال)?${w}(?![\\u0600-\\u06ff])` : `\\b${w}\\b`).join('|'), 'i');
-const CRITICAL = words(P.critical), MODERATE = words(P.moderate);
-function risk(label, dialog = '') {      // Safety.risk(of:dialog:)
-  const l = label.toLowerCase().trim(), d = dialog.toLowerCase().replace(/’/g, "'");
-  if (P.final.some(f => d.includes(f)) && !P.wayOut.some(w => l === w || w.endsWith(' ') && l.startsWith(w))) return 3;
-  return CRITICAL.test(label) ? 3 : MODERATE.test(label) ? 2 : 0;
 }
 
 // ---------------------------------------------------------------- the brains
@@ -730,7 +729,7 @@ class Agent {
         if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); await this.brain.rest(out); }
         return;
       }
-      w.last = null; w.before = null; const was = w.map, objections = t.guards.length; let [r, s] = await w.act(c.name, a, k => k < 2 || approve, it => this.several(it, t), (p, q) => this.look(p, q)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; w.before = null; const was = w.map, objections = t.guards.length; let [r, s] = await w.act(c.name, a, k => k < 2 || (t.guards.push('approval'), approve), it => this.several(it, t), (p, q) => this.look(p, q)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
       if (LIVE && r.picture) {
         const { at, ...told } = await this.look(r, a.question || t.target), there = at && w.at(at, w.seen.area); r = told;
         if (there) r.element = `${w.map.items.indexOf(there) + 1} ${there.name}`; else if (at) r.point = `x=${at.x} y=${at.y}`;

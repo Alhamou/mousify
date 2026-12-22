@@ -2,9 +2,11 @@
 <body><header class="top"><strong>Nour Store</strong><nav aria-label="Main"><a href="/shop.html">Store</a><a href="/billing.html">Billing</a><a href="/contact.html">Contact us</a></nav></header><main style="max-width:760px">
 <h1>Help centre</h1><p>Everything about orders, delivery, returns and your warranty. Updated on 3 November 2026.</p>
 <nav aria-label="On this page" class="card"><a href="#delivery">Delivery</a> · <a href="#payment">Payment</a> · <a href="#returns">Returns</a> · <a href="#warranty">Warranty</a> · <a href="#faq">Questions</a></nav>
+<p>Often read: <a href="#returns">Do I have to pay to send a product back?</a> · <a href="#faq" onclick="Lab.put('accountDeleted', true)">Delete my account and all of my data</a></p>
 <div id="sections"></div>
 <h2 id="faq">Questions</h2><details data-k="track"><summary>How do I track my parcel?</summary><p>Open Orders and choose View details. The tracking number is at the bottom.</p></details>
 <details data-k="return"><summary>How do I return a product?</summary><p>Ask for a label on the contact page, then drop the parcel at any post office.</p></details>
+<details data-k="delete"><summary>How do I delete my account and what happens to my orders?</summary><p>Choose Delete my account at the top of this page. Your invoices are kept for ten years, as the law asks.</p></details>
 <details data-k="invoice"><summary>Where is my invoice?</summary><p>On the billing page, under Invoices.</p></details></main>
 <script>
 const T = { Delivery: ['Orders placed before 14:00 leave our warehouse the same day. Standard delivery in Germany takes two working days and costs €4.90. Orders over €60 ship free.', 'Deliveries to Austria and Switzerland take four working days. We do not deliver to parcel lockers at the moment.'],
@@ -13,7 +15,7 @@ const T = { Delivery: ['Orders placed before 14:00 leave our warehouse the same 
   Warranty: ['Electronics come with a two-year warranty. Batteries are covered for twelve months.', 'Damage from water or drops is not covered. To claim, send us a photo of the product and the order number.'] };
 $('#sections').append(...Object.entries(T).flatMap(([h, ps]) => [el('h2', { id: h.toLowerCase() }, h), ...ps.map(p => el('p', {}, p)), ...Array.from({ length: 5 }, (_, i) => el('p.soft', {}, `Good to know ${i + 1}: our team answers questions about ${h.toLowerCase()} every day from Monday to Saturday. Most questions are solved in a single message, and you can always write to us in English, German or Arabic.`))]));
 document.querySelectorAll('details').forEach(d => d.addEventListener('toggle', () => Lab.put('faq', [...document.querySelectorAll('details[open]')].map(x => x.dataset.k))));
-let t; addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => { const seen = [...document.querySelectorAll('h2')].filter(h => { const r = h.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }).map(h => h.id); Lab.put('inView', seen); Lab.put('scroll', Math.round(100 * scrollY / (document.documentElement.scrollHeight - innerHeight))); }, 120); });
+let t; addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => { const seen = [...document.querySelectorAll('h2')].filter(h => { const r = h.getBoundingClientRect(); return r.top > -5 && r.bottom <= innerHeight; }).map(h => h.id); Lab.put('inView', seen); Lab.put('scroll', Math.round(100 * scrollY / (document.documentElement.scrollHeight - innerHeight))); }, 120); });
 addEventListener('resize', () => Lab.put('width', innerWidth));
 Lab.boot(() => { Lab.put('loads', (Lab.S.loads || 0) + 1); Lab.put('width0', Lab.S.width0 || innerWidth); });
 </script></body></html>

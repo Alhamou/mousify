@@ -194,9 +194,23 @@ extension AppDelegate: NSMenuDelegate {
 // tests (tools/live/brain.py): the prompt, the tools and the words that need an OK, without starting the app
 if CommandLine.arguments.contains("--prompt") {
     let all: [String: Any] = ["system": Prompt.system, "flashNote": Prompt.flashNote, "first": Prompt.first, "tools": Prompt.tools, "flashTools": Prompt.flashTools,
-                              "critical": Safety.critical, "moderate": Safety.moderate, "final": Safety.final, "wayOut": Safety.wayOut, "vocabulary": Config.vocabulary,
+                              "safety": ["critical": Safety.critical, "finishing": Safety.finishing, "deals": Safety.deals, "moderate": Safety.moderate, "replies": Safety.replies,
+                                         "firstOnly": Safety.firstOnly, "aloneOnly": Safety.aloneOnly, "before": Safety.before, "harmless": [Safety.harmless], "bin": Safety.bin, "final": Safety.final,
+                                         "wayOut": Safety.wayOut, "composers": Safety.composers, "searches": Safety.searches, "secrets": Safety.secrets],
+                              "vocabulary": Config.vocabulary,
                               "eyes": Eyes.prompt, "eyesAnswer": Eyes.answer]
     FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: all)) ?? Data())
+    exit(0)
+}
+
+// tests (tools/live/risk.py): what needs an OK, for a list of clicks and keys
+if CommandLine.arguments.contains("--risk") {
+    let asked = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [[String: String]] ?? []
+    let risks = asked.map { a -> Int in
+        let label = a["label"] ?? "", role = a["role"] ?? "", draft = a["draft"] != nil
+        return (a["keys"].map { Safety.risk(keys: $0, role: role, label: label, draft: draft, title: a["title"], dialog: a["dialog"]) } ?? Safety.risk(of: label, role: role, draft: draft, dialog: a["dialog"])).rawValue
+    }
+    FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: risks)) ?? Data())
     exit(0)
 }
 

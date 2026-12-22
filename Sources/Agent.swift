@@ -1204,10 +1204,10 @@ final class Agent {
             let dialog = m.tree.dialogText(around: found)
             let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
             let word = found.label.hasPrefix("icon") ? "\(found.label) \(a["label"] ?? "")" : found.label      // no name of its own: what the model takes it for
-            if !gate(Safety.risk(of: word, dialog: dialog), L("Click “\(what)”", "بدي اكبس «\(what)»") + about, app: m.app, at: found.center) { return declined() }
+            if !gate(right ? .none : Safety.risk(of: word, role: found.role, draft: hasDraft(m), dialog: dialog), L("Click “\(what)”", "بدي اكبس «\(what)»") + about, app: m.app, at: found.center) { return declined() }
             status(L("Clicking “\(short(found.label, 28))”", "عم اكبس «\(short(found.label, 28))»"))
-            guard let it = stillThere(found, a, m) else { return (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light) }
-            lastItem = it
+            let gone: ([String: Any], Settle) = (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light)
+            guard var it = stillThere(found, a, m) else { return gone }
             point(at: it.center)
             Actions.activate(m.app)
             let now = it.rect == found.rect ? m : Screen.build(m.app)                      // scrolling to it is not an effect yet
@@ -1216,7 +1216,13 @@ final class Agent {
             // pressed a moment ago and nothing happened: some controls only react to a real mouse
             let again = pressedInVain.map { CFEqual($0, it.el) } ?? false
             var how = through { Actions.click(it, double: double, right: right, real: again) }
-            if how == "pressed", ["menu", "toggle"].contains(it.role), reaction(within: 0.45) == nil { how = through { Actions.click(it, real: true) } }
+            if how == "gone", let moved = stillThere(found, a, m) {                      // a list that keeps re-sorting
+                it = moved
+                how = through { Actions.click(it, double: double, right: right, real: again) }
+            }
+            if how == "gone" { return gone }
+            lastItem = it
+            if how == "pressed", ["menu", "toggle"].contains(it.role), reaction(within: 0.45) == nil, through({ Actions.click(it, real: true) }) != "gone" { how = "clicked" }
             return (["result": "\(how) \(it.name)"], it.role == "link" || double ? .nav : .light)
 
         case "type_text":
@@ -1248,7 +1254,8 @@ final class Agent {
             let field = it ?? map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }
             if it == nil, a["replace"] as? Bool == true, let field, Screen.typed.contains(field.role) { it = field }        // to replace a text it must be known whose
             if field?.role == "password" || Safety.looksSecret(field?.label ?? "") { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
-            let risk = Safety.risk(typing: text, into: field?.label ?? "", submit: submit)
+            let dialog = map?.tree.dialogText(around: field)
+            let risk = submit ? Safety.risk(enterIn: field?.label ?? "", title: dialog == nil ? nil : map?.tree.dialog, dialog: dialog) : .none
             if let app = map?.app ?? Screen.targetApp(),
                !gate(risk, L("Type “\(short(text))”", "بدي اكتب «\(short(text))»") + (submit ? L(" and press Enter", " واكبس Enter") : ""), app: app, at: it?.center) {
                 return declined()
@@ -1290,7 +1297,9 @@ final class Agent {
         case "press_keys":
             let combo = a["combo"] as? String ?? ""
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
-            if !gate(Safety.risk(keys: combo, focused: focusedLabel(map)), L("Press ", "بدي اكبس ") + combo, app: app, at: nil) {
+            let on = map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }, dialog = map?.tree.dialogText(around: on)
+            let risk = Safety.risk(keys: combo, role: on?.role ?? "", label: on?.label ?? "", draft: map.map(hasDraft) ?? false, title: dialog == nil ? nil : map?.tree.dialog, dialog: dialog)
+            if !gate(risk, L("Press ", "بدي اكبس ") + combo, app: app, at: nil) {
                 return declined()
             }
             status("⌨︎ \(combo)")
@@ -1382,7 +1391,7 @@ final class Agent {
     private func gate(_ risk: Risk, _ title: String, app: NSRunningApplication, at p: CGPoint?) -> Bool {
         let mode = SafetyMode.current
         guard Safety.needsApproval(risk, mode) else { return true }
-        Log.d("  approval needed (\(risk), mode \(mode.title)): \(title)")
+        guards.append("approval"); Log.d("  approval needed (\(risk), mode \(mode.title)): \(title)")
         if let auto = Config.env["MOUSIFY_AUTO_APPROVE"] {          // tests only: answer the approval automatically after 2 s
             DispatchQueue.main.async { [self] in
                 ui.phase = .approval
@@ -1490,9 +1499,8 @@ final class Agent {
         return act()
     }
 
-    private func focusedLabel(_ m: ScreenMap?) -> String {
-        m.flatMap { m in m.items.first { $0.id == m.tree.focusedId }?.label } ?? ""
-    }
+    /// A message, a mail or a comment is being written.
+    private func hasDraft(_ m: ScreenMap) -> Bool { m.items.contains { !$0.value.isEmpty && ($0.role == "textarea" || Safety.composes($0.label)) } }
 
     /// Models write numbers as numbers, and now and then as text.
     private static func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init) }

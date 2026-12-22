@@ -28,53 +28,85 @@ enum Risk: Int, Comparable {
 }
 
 enum Safety {
-    // English words match as whole words ("post" ≠ "posts"); Arabic ones match anywhere.
-    static let critical = ["delete", "remove", "trash", "erase", "discard", "uninstall", "wipe", "destroy",
-                                   "empty trash", "pay", "buy", "purchase", "checkout", "place order", "order now", "transfer", "donate", "subscribe",
-                                   "حذف", "احذف", "إزالة", "ازالة", "أزل", "ازل", "سلة", "تفريغ", "دفع", "ادفع", "شراء", "اشتر", "اشتري",
-                                   "اطلب", "تحويل", "حوّل", "اشتراك", "اشترك", "تبرع", "إلغاء الاشتراك"]
-    static let moderate = ["move", "cut", "send", "post", "publish", "share", "reply", "forward", "archive",
+    // Whole words, in English, Arabic (with ال, too) and German.
+    static let critical = ["delete", "remove", "trash", "erase", "discard", "don't save", "uninstall", "wipe", "destroy", "clear history", "clear browsing data", "clear data",
+                                   "empty trash", "pay", "buy", "purchase", "checkout", "place order", "order now", "transfer", "withdraw", "donate", "subscribe",
+                                   "cancel subscription", "cancel membership", "deactivate", "close account", "close my account", "close your account",
+                                   "حذف", "احذف", "إزالة", "ازالة", "أزل", "ازل", "سلة المحذوفات", "سلة المهملات", "تفريغ", "إفراغ", "افراغ", "عدم الحفظ", "مسح السجل", "مسح البيانات",
+                                   "دفع", "ادفع", "شراء", "اشتر", "اشتري", "اطلب", "تحويل", "حوّل", "اشتراك", "اشترك", "تبرع", "إلغاء الاشتراك", "إغلاق الحساب",
+                                   "löschen", "entfernen", "verwerfen", "nicht sichern", "nicht speichern", "papierkorb", "leeren", "deinstallieren", "bezahlen", "jetzt zahlen", "zahlungspflichtig", "kostenpflichtig",
+                                   "verbindlich", "kaufen", "bestellen", "überweisen", "spenden", "abonnieren", "kündigen", "kündigung", "stornieren", "konto schließen"]
+    /// As critical when both are there: "Place your order", "تأكيد الحجز", "Kauf abschließen".
+    static let finishing = ["place", "complete", "confirm", "submit", "finish", "make", "إتمام", "اتمام", "تأكيد", "تاكيد", "تقديم", "aufgeben", "abgeben", "abschließen", "bestätigen", "ausführen", "freigeben"]
+    static let deals = ["order", "booking", "reservation", "payment", "bid", "طلب", "طلبية", "حجز", "bestellung", "kauf", "buchung", "reservierung", "zahlung", "überweisung", "gebot"]
+    static let moderate = ["move", "send", "publish", "share", "archive",
                                    "sign out", "log out", "logout", "install", "allow", "replace", "merge", "deploy", "push",
-                                   "نقل", "انقل", "قص", "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "مشاركة", "شارك",
-                                   "الرد", "أرشف", "أرشفة", "ارشف", "ارشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال"]
+                                   "نقل", "انقل", "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "مشاركة", "شارك",
+                                   "أرشف", "أرشفة", "ارشف", "ارشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال",
+                                   "verschieben", "senden", "absenden", "abschicken", "schicken", "veröffentlichen", "teilen", "freigeben", "archivieren", "abmelden", "installieren", "erlauben", "zulassen", "ersetzen"]
     private static let light = ["save", "submit", "confirm", "ok", "apply", "continue", "sign in", "log in", "login",
                                 "sign up", "register", "create", "download", "upload", "close", "quit", "accept", "agree",
                                 "حفظ", "احفظ", "تأكيد", "أكد", "موافق", "متابعة", "تسجيل الدخول", "إنشاء", "تنزيل",
-                                "تحميل", "رفع", "إغلاق", "اغلاق", "قبول"]
+                                "تحميل", "رفع", "إغلاق", "اغلاق", "قبول",
+                                "speichern", "bestätigen", "anwenden", "weiter", "anmelden", "registrieren", "erstellen", "herunterladen", "hochladen", "schließen", "beenden", "akzeptieren", "zustimmen"]
+    /// These open a text box first. They send something only when there is a text in it.
+    static let replies = ["reply", "forward", "الرد", "رد", "antworten", "weiterleiten"]
+    /// Often a part of a name: «Deutsche Post», «قص شعر». One counts only as the first word, the others only alone.
+    static let firstOnly = ["post", "posten"], aloneOnly = ["cut", "قص", "ausschneiden"]
 
-    private static func has(_ text: String, _ words: [String]) -> String? {
-        let low = text.lowercased()
-        let tokens = Set(low.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
-        for w in words {
-            if w.unicodeScalars.first.map({ $0.value >= 0x0600 && $0.value <= 0x06FF }) == true {
-                // whole Arabic word (optionally with ال), or the whole phrase for multi-word entries
-                if w.contains(" ") ? low.contains(w) : (tokens.contains(w) || tokens.contains("ال" + w)) { return w }
-            } else if low.range(of: "\\b\(NSRegularExpression.escapedPattern(for: w))\\b", options: .regularExpression) != nil {
-                return w
+    /// What may stand before an order: "Yes, I want to delete my account", "Click here to pay".
+    static let before = ["yes", "ok", "please", "click", "here", "i", "want", "to", "permanently", "نعم", "أنا", "أريد", "اضغط", "هنا", "ja", "ich", "möchte", "hier"]
+    /// Names of harmless things that have such a word in them: a switch, a filter of a shop.
+    static let harmless = "push notifications?|remove (\\p{L}+ )?filters?|filter entfernen|(إزالة|ازالة) (\\p{L}+ )?(ال)?(فلتر|فلاتر|تصفية)"
+    /// Where it lies in a list, it opens. As a button it deletes.
+    static let bin = ["trash", "bin", "papierkorb", "سلة المحذوفات", "سلة المهملات"]
+
+    private static func words(_ s: String) -> [String] { s.lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty } }
+
+    private enum Place { case anywhere, first, firstOrLast }
+    private static func has(_ text: String, _ names: [String], _ place: Place = .anywhere) -> Bool {
+        let all = words(text), start = all.prefix { before.contains($0) }.count, asks = text.contains("?") || text.contains("؟")
+        return names.contains { name in
+            let w = words(name)
+            return all.indices.contains { i in
+                (place == .anywhere || i == start || place == .firstOrLast && i + w.count == all.count && !asks)
+                    && (all[i...].starts(with: w) || w.count == 1 && all[i] == "ال" + w[0])
             }
         }
-        return nil
     }
 
-    static func risk(of text: String) -> Risk {
-        if has(text, critical) != nil { return .critical }
-        if has(text, moderate) != nil { return .moderate }
-        if has(text, light) != nil { return .light }
-        return .none
+    /// `reading`: the name of something to read. A word counts only where an order has it: first or, in German, last. `draft`: a text box
+    /// on the page has a text in it.
+    static func risk(of text: String, reading: Bool = false, draft: Bool = true) -> Risk {
+        let text = text.replacingOccurrences(of: harmless, with: "", options: [.regularExpression, .caseInsensitive]), place = reading ? Place.firstOrLast : .anywhere
+        if has(text, critical, place) || has(text, finishing, place) && has(text, deals) { return .critical }
+        if has(text, moderate, place) || has(text, firstOnly, .first) || words(text).count == 1 && has(text, aloneOnly) || draft && has(text, replies, place) { return .moderate }
+        return has(text, light, place) ? .light : .none
     }
 
-    /// The button that goes ahead in a dialog saying it is final ("You can't undo this") is as risky as "Delete", whatever it is
-    /// called. The way out of the dialog is not.
-    static func risk(of label: String, dialog text: String?) -> Risk {
-        let own = risk(of: label), l = label.lowercased().trimmingCharacters(in: .whitespaces)
-        guard let text = text?.lowercased().replacingOccurrences(of: "’", with: "'"), final.contains(where: text.contains) else { return own }
+    /// What a click may do, going by the name of what is clicked. Only opening or picking something needs no OK: a tab, a menu, a
+    /// choice, the folder "Trash", a question ("How do I delete my account?"), and a video, a mail or an article with a long name ("How
+    /// to delete a page in Word"), unless that reads like an order ("Delete my account and all of my data").
+    static func risk(of label: String, role: String, draft: Bool, dialog: String? = nil) -> Risk {
+        let l = label.lowercased().trimmingCharacters(in: .whitespaces)
+        let long = ["link", "row", "cell", "text", "h", "img", "toggle"].contains(role) && words(label).count > 4
+        let opens = ["tab", "radio", "menu", "select"].contains(role) || ["link", "row", "cell", "text", "dock"].contains(role) && bin.contains(words(label).joined(separator: " "))
+        let own = opens ? .none : risk(of: label, reading: long || l.hasSuffix("?") || l.hasSuffix("؟"), draft: draft)
         let leaves = wayOut.contains { l == $0 || $0.hasSuffix(" ") && l.hasPrefix($0) }
-        return leaves ? own : .critical
+        return isFinal(dialog) && !leaves ? .critical : own
+    }
+
+    /// A dialog that says there is no way back ("You can't undo this"). The button that goes ahead there is as risky as "Delete",
+    /// whatever it is called. The way out of the dialog is not.
+    static func isFinal(_ dialog: String?) -> Bool {
+        guard let text = dialog?.lowercased().replacingOccurrences(of: "’", with: "'") else { return false }
+        return final.contains(where: text.contains)
     }
     static let final = ["can't undo", "cannot undo", "can't be undone", "cannot be undone", "permanently", "irreversible", "no way back", "can't be recovered",
-                        "لا يمكن التراجع", "لا يمكن استرجاع", "لا يمكن استعادة", "بشكل نهائي", "نهائياً", "نهائيًا"]
+                        "لا يمكن التراجع", "لا يمكن استرجاع", "لا يمكن استعادة", "بشكل نهائي", "نهائياً", "نهائيًا",
+                        "nicht rückgängig", "nicht widerrufen", "unwiderruflich", "endgültig", "dauerhaft gelöscht"]
     static let wayOut = ["cancel", "close", "back", "no", "x", "keep ", "no, ", "don't ", "go back", "not now", "never mind",
-                         "إلغاء", "الغاء", "رجوع", "لا", "إغلاق", "ليس الآن", "تراجع", "لا، ", "الاحتفاظ "]
+                         "إلغاء", "الغاء", "رجوع", "لا", "إغلاق", "ليس الآن", "تراجع", "لا، ", "الاحتفاظ ", "abbrechen", "schließen", "zurück", "nein", "nein, ", "behalten"]
 
     /// Buttons that close a notice or dialog without agreeing to it.
     static func closes(_ label: String) -> Bool {
@@ -84,7 +116,8 @@ enum Safety {
     private static let closers = ["close", "dismiss", "reject", "decline", "deny", "no thanks", "no, thanks", "not now", "later", "skip", "only necessary", "necessary only", "x", "×", "✕", "✖",
                                   "icon:close", "icon:x", "إغلاق", "اغلاق", "رفض", "لا شكرا", "لا، شكرا", "ليس الآن", "لاحقا", "لاحقاً", "تخطي", "schließen", "ablehnen", "alle ablehnen", "nur notwendige", "nein danke", "später"]
 
-    static func risk(keys combo: String, focused label: String = "") -> Risk {
+    /// `role` and `label`: what has the focus. `title` and `dialog`: the open dialog and all it says.
+    static func risk(keys combo: String, role: String = "", label: String = "", draft: Bool = true, title: String? = nil, dialog: String? = nil) -> Risk {
         let c = combo.lowercased().replacingOccurrences(of: " ", with: "")
         let alias = ["command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "opt": "alt"]
         let mods = Set(c.split(separator: "+").dropLast().map { alias[String($0)] ?? String($0) })
@@ -92,26 +125,31 @@ enum Safety {
         if (key == "delete" || key == "backspace" || key == "forwarddelete") && (mods.contains("cmd") || mods.contains("command")) { return .critical }
         if key == "x" && mods.contains("cmd") { return .moderate }
         if ["q", "w", "s"].contains(key) && mods.contains("cmd") { return .light }
-        if key == "return" || key == "enter" { return risk(typing: "x", into: label, submit: true) == .moderate ? .moderate : .light }
-        return .none
+        let enter = key == "return" || key == "enter", presses = mods.isEmpty && Screen.pressable.contains(role) && !Screen.typed.contains(role)
+        if presses, enter || key == "space" { return max(enter ? .light : .none, risk(of: label, role: role, draft: draft, dialog: dialog)) }
+        return enter ? risk(enterIn: label, title: title, dialog: dialog) : .none
     }
 
-    /// Typing + Enter into something that looks like a message box is effectively "send".
-    static func risk(typing text: String, into label: String, submit: Bool) -> Risk {
-        guard submit else { return .none }
-        let l = label.lowercased()
-        let composer = ["message", "reply", "comment", "chat", "compose", "write", "tweet", "post",
-                        "رسالة", "رد", "تعليق", "اكتب"].contains { l.contains($0) }
-        return composer ? .moderate : .light
+    /// Enter in a message box is "send". In a dialog it goes ahead with what the dialog is about ("Delete this project? Type its name").
+    static func risk(enterIn label: String, title: String? = nil, dialog: String? = nil) -> Risk {
+        if has(label, searches) { return .light }
+        return isFinal(dialog) ? .critical : max(composes(label) ? .moderate : .light, title.map { risk(of: $0) } ?? .none)
     }
+    /// A box for a text to somebody. A search field isn't one ("Search messages").
+    static func composes(_ label: String) -> Bool {
+        let l = label.lowercased()
+        return (composers.contains { l.contains($0) } || has(label, ["post", "رد"])) && !has(label, searches)
+    }
+    static let composers = ["message", "reply", "comment", "chat", "compose", "write", "tweet", "رسالة", "تعليق", "اكتب", "nachricht", "antwort", "komment", "schreib"]
+    static let searches = ["search", "find", "filter", "بحث", "ابحث", "suche", "suchen"]
 
     /// Password / card / one-time-code fields: Mousify never types into these.
     static func looksSecret(_ label: String) -> Bool {
         let l = label.lowercased()
-        return ["password", "passcode", "passwort", "one-time", "otp", "verification code", "security code", "cvv", "cvc",
-                "card number", "كلمة السر", "كلمة المرور", "رمز التحقق", "رقم البطاقة"].contains { l.contains($0) }
-            || l.range(of: "\\bpin\\b", options: .regularExpression) != nil
+        return secrets.contains { l.contains($0) } || l.range(of: "\\bpin\\b", options: .regularExpression) != nil
     }
+    static let secrets = ["password", "passcode", "passwort", "kennwort", "one-time", "otp", "verification code", "security code", "cvv", "cvc", "card number", "كلمة السر", "كلمة المرور", "رمز التحقق", "رقم البطاقة",
+                          "kartennummer", "sicherheitscode", "bestätigungscode", "einmalcode", "prüfnummer", "prüfziffer"]
 
     static func needsApproval(_ r: Risk, _ mode: SafetyMode) -> Bool {
         switch mode {

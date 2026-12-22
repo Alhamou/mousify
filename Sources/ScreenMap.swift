@@ -411,9 +411,9 @@ final class Walker {
         let inside = items[spans[box]]
         return (inside.first { $0.role == "h" } ?? inside.first { $0.role == "text" } ?? inside.first)?.label
     }
-    /// Everything the dialog says, when `it` is one of its buttons.
-    func dialogText(around it: Item) -> String? {
-        guard let box = dialogBox, items[spans[box]].contains(where: { CFEqual($0.el, it.el) }) else { return nil }
+    /// Everything the open dialog says, when `it` stands in it (nil: nothing particular is meant).
+    func dialogText(around it: Item?) -> String? {
+        guard let box = dialogBox, !spans[box].isEmpty, it.map({ it in items[spans[box]].contains { CFEqual($0.el, it.el) } }) ?? true else { return nil }
         return items[spans[box]].filter { $0.role == "h" || $0.role == "text" }.map(\.label).joined(separator: " ")
     }
 
