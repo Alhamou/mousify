@@ -159,7 +159,7 @@ final class Walker {
     private var chains: [[Int]] = []                                          // per item: its boxes, outermost first
     private var chain: [Int] = []
     private var links: [Int: String] = [:]                                    // index of a link: where it goes
-    private var dialogBox: Int?
+    private var dialogBox: Int?, pageBox: Int?
     private var visited = 0
     private let pid: pid_t, focused: AXUIElement?, limit: Int, end: Date
 
@@ -179,7 +179,7 @@ final class Walker {
         }
         let box = spans.count
         spans.append(items.count..<items.count); chain.append(box)
-        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r); view = clip.map { $0.intersection(r) } }
+        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r); pageBox = box; view = clip.map { $0.intersection(r) } }
         if depth > 0, ["AXApplicationDialog", "AXApplicationAlertDialog", "AXDialog"].contains(n.subrole) || n.role == "AXSheet" { dialogBox = box }
         if let it = read(n) { keep(it, link: n.role == "AXLink" ? n.url : nil) }
         // scroll areas clip their children, so rows that are scrolled away don't leak in
@@ -297,6 +297,12 @@ final class Walker {
             if ["text", "h", "link"].contains(items[j].role), items[j].label.count > 1 { return String(items[j].label.prefix(40)) }
         }
         return ""
+    }
+
+    /// Whether an item belongs to the web page, not to the browser around it. One that is not on the map was found in the page.
+    func isInPage(_ it: Item) -> Bool {
+        guard let i = items.firstIndex(where: { CFEqual($0.el, it.el) }) else { return true }
+        return pageBox.map { chains[i].contains($0) } ?? false
     }
 
     /// The dialog in front, by name; nil when there is none.
@@ -442,12 +448,11 @@ enum Screen {
         return t.pick(label, near: near)
     }
 
-    /// Scrolls an item into view if it isn't, and reads where it is now. nil: it no longer exists.
+    /// Scrolls an item of the page into view if it isn't, and reads where it is now. nil: it no longer exists.
     static func reveal(_ it: Item, in m: ScreenMap) -> Item? {
         guard let r = AX.frame(it.el) else { return nil }
         var now = it; now.rect = r
-        guard let view = m.tree.view, m.tree.page != nil, !view.contains(now.center) || m.tree.items.first(where: { CFEqual($0.el, it.el) }) == nil else { return now }
-        if view.contains(now.center) { return now }
+        guard let view = m.tree.view, !view.contains(now.center), m.tree.isInPage(it) else { return now }
         AXUIElementPerformAction(it.el, "AXScrollToVisible" as CFString)
         usleep(220_000)
         now.rect = AX.frame(it.el) ?? r

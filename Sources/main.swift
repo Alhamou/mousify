@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitors: [Any] = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)      // an app that doesn't answer may not hold us up for 6 s
         ui = UIModel()
         panel = PanelController(model: ui)
         cursor = GhostCursor()
