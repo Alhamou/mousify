@@ -84,6 +84,8 @@ final class Agent {
     private var waitingForReply = false        // work: same, read where the model's calls arrive
     private var ignoredWhileWaiting = 0        // work: calls the model made anyway while it should wait
     private var carriedOn = false              // work: this task already survived one dropped connection
+    private var askedModel: Date?              // work: when the model got something to think about, nil once it has reacted
+    private var pages: Set<String> = []        // work: the pages this request has been to
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -166,6 +168,7 @@ final class Agent {
                 if m.hash != lastSentHash { ctx = m.text + Screen.glance(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
             }
             live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
+            askedModel = Date()
         }
     }
 
@@ -258,7 +261,7 @@ final class Agent {
             }
             self.ui.heard += t
         } }
-        s.onSaid = { [weak self] t in self?.work.async { self?.said += t } }
+        s.onSaid = { [weak self] t in self?.work.async { self?.said += t; self?.askedModel = Date() } }
         s.onToolCalls = { [weak self] calls in
             guard let self else { return }
             self.work.async { self.handle(calls, gen: gen) }
@@ -353,6 +356,7 @@ final class Agent {
             live?.sendText(m.text + Screen.glance(m) + "\n\nThe connection dropped in the middle of a request. Go on from this screen; don't repeat what is done.\n"
                 + (intent.isEmpty ? "" : "goal: \(intent)\n") + (doneWhen.isEmpty ? "" : "done when: \(doneWhen)\n")
                 + (trace.isEmpty ? "" : "done so far: \(trace.joined(separator: " → "))\n") + "COMMAND: " + command, turnComplete: true)
+            askedModel = Date()
         }
     }
 
@@ -367,15 +371,25 @@ final class Agent {
         } else if ui.phase == .hearing {
             Log.d("heard: \(ui.heard)")
             ui.phase = .working; ui.status = L("One moment…", "لحظة…")
+            work.async { self.askedModel = Date() }
         }
     }
 
     private func idleCheck() {
-        guard ui.phase != .working, ui.phase != .approval else { lastActivity = Date(); return }
+        guard ui.phase != .working, ui.phase != .approval else { lastActivity = Date(); work.async { self.reviveModel() }; return }
         if live != nil && Date().timeIntervalSince(lastActivity) > Config.idleTimeout {
             Log.d("idle: closing session")
             if listening { stopListening() } else { closeSession(); ui.phase = .idle }
         }
+    }
+
+    /// A Live model sometimes falls silent in the middle of a request. After a while that counts as a dropped connection:
+    /// the request goes on in a new session. (The Smart engine has time limits of its own.)
+    private func reviveModel() {
+        guard Engine.current != .flash, let t = askedModel, Date().timeIntervalSince(t) > 15 else { return }
+        askedModel = nil
+        let gen = sessionGen
+        DispatchQueue.main.async { self.sessionClosed("nothing from the model for 15 s", gen) }
     }
 
     // MARK: - task lifecycle (work)
@@ -385,13 +399,13 @@ final class Agent {
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
-        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil
+        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
     private func endTask(_ why: String, recycle: Bool = true) {
         guard taskActive else { return }
-        taskActive = false
+        taskActive = false; askedModel = nil
         Actions.unpark()
         if recycle { sessionGen += 1 }      // retire the session now: calls still queued for it must not run
         let result = lastResult; lastResult = ""
@@ -446,6 +460,7 @@ final class Agent {
 
     private func turnComplete(_ gen: Int) {
         guard gen == sessionGen else { return }
+        askedModel = nil
         let s = said.trimmingCharacters(in: .whitespacesAndNewlines)
         if !s.isEmpty && !finishedByModel {
             // the model talked instead of calling answer: show it rather than lose it
@@ -455,7 +470,7 @@ final class Agent {
         let nudge = "(You ended your turn without calling any function, so the user saw nothing. Handle the request now " +
             "with function calls: answer for a question, actions for a command, done if nothing is needed.)"
         if taskActive {
-            if steps == 0 && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); return }
+            if steps == 0 && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); askedModel = Date(); return }
             if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) } }
             endTask(finishedByModel ? "done" : "turn complete")
         } else {
@@ -464,7 +479,7 @@ final class Agent {
                 // the user spoke but the model only talked (or stayed silent): ask it once to act properly
                 if ui.phase == .working, s.isEmpty, !ui.heard.trimmingCharacters(in: .whitespaces).isEmpty, !voiceNudged {
                     voiceNudged = true; Log.d("  (no function call: nudging once)")
-                    live?.sendText(nudge, turnComplete: true); return
+                    live?.sendText(nudge, turnComplete: true); work.async { self.askedModel = Date() }; return
                 }
                 if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) }
                 let heard = ui.heard.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -500,6 +515,7 @@ final class Agent {
 
     private func handle(_ calls: [LiveSession.Call], gen: Int) {
         guard gen == sessionGen else { Log.d("  (ignored \(calls.count) call(s) from a finished session)"); return }
+        askedModel = nil
         if waitingForReply && !taskActive {
             // the model's turn after an ask: it must wait for the user, not act on its own
             Log.d("  (ignored \(calls.count) call(s) while waiting for the user's reply)")
@@ -594,6 +610,11 @@ final class Agent {
                     pressedInVain = lastItem?.el
                     r["warning"] = "about the click itself: " + noEffect
                 }
+                if let u = old?.url { pages.insert(u) }
+                if let u = m.url, pages.insert(u).inserted, isQuestion, pages.count > 4 {
+                    r["warning"] = "This is page \(pages.count) for one question. Answer now with what you found, or say plainly that it isn't there."
+                    guards.append("many pages")
+                }
                 if let old, let what = m.changes(since: old) {
                     r["changed"] = what; Log.d("  📐 \(what)")
                     if let zoom = what.range(of: "zoomed (in|out)", options: .regularExpression) { name = what[zoom].hasSuffix("in") ? "zoom-in" : "zoom-out" }
@@ -627,6 +648,7 @@ final class Agent {
         }
         guard gen == sessionGen else { return }
         live?.sendToolResponses(responses, wait: false)
+        askedModel = Date()
     }
 
     // MARK: - understanding before acting (work)

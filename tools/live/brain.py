@@ -38,6 +38,8 @@ class Lane(threading.Thread):
         serve.start(self.port, self.lab)
         env = {**os.environ, "PORT": str(self.port), "BRAIN_PROMPT": opt.prompt, "BRAIN_MODEL": opt.model or "", "BRAIN_THINKING": opt.thinking or "",
                "NODE_PATH": os.pathsep.join(filter(None, [os.environ.get("NODE_PATH"), "/tmp/mousify-brain/node_modules"]))}
+        if opt.voice:
+            env["BRAIN_VOICE"] = opt.voice
         if opt.chrome:
             env["BRAIN_CHROME"] = "1"
         self.node = subprocess.Popen(["node", os.path.join(HERE, "brain.mjs")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
@@ -90,7 +92,7 @@ def report(results, opt):
             continue
         print(f"\n── {'PASS' if r['ok'] else 'FAIL'} {r['id']}: {'; '.join(r['wrong'])}")
         for c in r["records"]:
-            print(f"   «{c['say']}» → {c['end']}: {said_in(c)[:300]}")
+            print(f"   «{c['say']}»" + (f" heard as «{c['heard']}»" if "heard" in c else "") + f" → {c['end']}: {said_in(c)[:300]}")
             if c.get("intent"):
                 print(f"      intent: {c['intent']} | {c['kind']} | target: {c['target']} | done when: {c['done_when']}")
             for line in c["trail"]:
@@ -131,6 +133,7 @@ def main():
     ap.add_argument("--show", action="store_true", help="print the steps of the passed ones, too")
     ap.add_argument("--bin", default=os.path.join(ROOT, "build/Mousify.app/Contents/MacOS/Mousify"))
     ap.add_argument("--prompt", help="a saved `Mousify --prompt` instead of asking the app")
+    ap.add_argument("--voice", nargs="?", const="/tmp/mousify-voice", help="Live models: say the commands instead of typing them; the speech is made once and kept in this folder")
     ap.add_argument("--pictures", action="store_true", help="let it look at the page as a picture, too")
     ap.add_argument("--out", help="write the results to this file")
     opt = ap.parse_args()

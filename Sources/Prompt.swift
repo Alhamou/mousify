@@ -124,7 +124,9 @@ enum Prompt {
     call read_page (full text, including what is scrolled away) and answer right away: do NOT scroll for questions. \
     Only when the user asks to SEE/show a part, call scroll_to with a short exact phrase copied from the page. Use scroll \
     for plain "scroll down/up" or to browse.
-    - Questions about what is on screen: answer from the screen or read_page; don't click unless needed.
+    - Questions about what is on screen: answer from the screen or read_page; don't click unless needed. When it isn't there, \
+    try the one or two likeliest places (Contact, Help, the site's own search) and then answer, even if the answer is that \
+    you didn't find it. Never open addresses you made up.
     - To list or summarise things (emails, files, results), read the list itself (read_page); don't open items unless \
     the user asks (opening an email marks it as read).
     - A page marked "(still loading)", a `busy` line, a splash screen or an almost empty page: call wait (1-2 s), don't \

@@ -34,8 +34,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         t.resume()
         let setup: [String: Any] = ["setup": [
             "model": "models/\(Config.model)",
-            "generationConfig": Config.thinking.map { ["responseModalities": ["AUDIO"], "thinkingConfig": ["thinkingLevel": $0]] as [String: Any] }
-                ?? ["responseModalities": ["AUDIO"]],
+            "generationConfig": ["responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_LOW"].merging(Config.thinking.map { ["thinkingConfig": ["thinkingLevel": $0]] } ?? [:]) { $1 } as [String: Any],
             "systemInstruction": ["parts": [["text": system]]],
             "tools": tools,
             "inputAudioTranscription": (Config.vocabulary.isEmpty ? [:] : ["customVocabulary": Config.vocabulary]) as [String: Any],
@@ -67,8 +66,11 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         send(["clientContent": ["turns": [["role": "user", "parts": [["text": text]]]], "turnComplete": turnComplete]])
     }
     func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {      // after a question the model ends its turn by itself
-        for case let jpeg as Data in responses.map({ $0["picture"] }) { send(["realtimeInput": ["video": ["data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]]]) }
-        send(["toolResponse": ["functionResponses": responses.map { r in r.filter { $0.key != "picture" } }]])
+        send(["toolResponse": ["functionResponses": responses.map { r in
+            var r = r      // a picture belongs to the response: sent as a video frame, the model answers without having seen it
+            if let jpeg = r.removeValue(forKey: "picture") as? Data { r["parts"] = [["inlineData": ["mimeType": "image/jpeg", "data": jpeg.base64EncodedString()]]] }
+            return r
+        }]])
     }
 
     private func send(_ obj: [String: Any], queueIfNotReady: Bool = true) {

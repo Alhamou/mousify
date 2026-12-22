@@ -3,7 +3,8 @@
 // to leave the Mac alone. How well the real eyes and hands work is what run.py tests, in the real browser.
 //
 // brain.py starts one per lane and talks to it in JSON lines: {goto} opens a page, {say, approve} gives commands and gets records.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 
@@ -11,6 +12,7 @@ const require = createRequire(import.meta.url), env = process.env;
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
 const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || '', LIVE = /live/.test(MODEL), KEY = env.GEMINI_API_KEY || '';
 const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
+const VOICE = LIVE && env.BRAIN_VOICE, API = 'generativelanguage.googleapis.com';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
@@ -359,7 +361,7 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
     if (this.pending.length) { this.contents.push({ role: 'user', parts: this.pending }); this.pending = []; }
     const body = { systemInstruction: { parts: [{ text: P.system + P.flashNote }] }, contents: this.contents, tools: P.flashTools.map(g => ({ functionDeclarations: g.functionDeclarations.map(({ behavior, ...d }) => d) })),
       toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING || 'low' } } };
-    const url = MODEL ? `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent` : `${BASE}/v1beta/models/script:generateContent`;
+    const url = MODEL ? `https://${API}/v1beta/models/${MODEL}:generateContent` : `${BASE}/v1beta/models/script:generateContent`;
     for (let n = 1; ; n++) {
       const t0 = Date.now(), r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(MODEL ? { 'x-goog-api-key': KEY } : {}) }, body: JSON.stringify(body) }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: String(e) } }) }));
       const o = await r.json().catch(() => ({}));
@@ -372,25 +374,45 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
   close() {}
 }
 
+/// The words as 16 kHz speech, made once and then kept: people talk to Mousify, and the way it hears them is part of the test.
+async function speech(text) {
+  mkdirSync(VOICE, { recursive: true }); const file = `${VOICE}/${createHash('sha1').update(text).digest('hex').slice(0, 12)}.pcm`; if (existsSync(file)) return readFileSync(file);
+  const how = /[\u0600-\u06ff]/.test(text) ? 'in the Arabic of Damascus, the way people talk to a friend, at a normal pace' : 'casually, at a normal pace';
+  const r = await fetch(`https://${API}/v1beta/models/gemini-3.8-flash-tts:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify({ contents: [{ parts: [{ text: `Say this ${how}: ${text}` }] }],
+    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } }) });
+  const o = await r.json(), d = o.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData; if (!d) throw new Error('no speech: ' + JSON.stringify(o.error || o).slice(0, 200));
+  const b = Buffer.from(d.data, 'base64'), from = new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1))), k = +(/rate=(\d+)/.exec(d.mimeType)?.[1] || 24000) / 16000;
+  const to = Int16Array.from({ length: Math.floor((from.length - 1) / k) }, (_, i) => { const x = i * k, n = Math.floor(x); return from[n] + (from[n + 1] - from[n]) * (x - n); });
+  writeFileSync(file, Buffer.from(to.buffer)); return Buffer.from(to.buffer);
+}
+
 class Live extends Brain {       // LiveSession: one WebSocket per command
-  queue = []; wake = null;
+  queue = []; wake = null; heard = '';
   constructor() {
     super();
     this.open = new Promise((ok, no) => {
-      const ws = this.ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent', { headers: { 'x-goog-api-key': KEY } });
+      const ws = this.ws = new WebSocket(env.BRAIN_LIVE_URL || `wss://${API}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, { headers: { 'x-goog-api-key': KEY } });
       ws.binaryType = 'arraybuffer';
-      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, inputAudioTranscription: {}, outputAudioTranscription: {},
+      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], mediaResolution: 'MEDIA_RESOLUTION_LOW', ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, inputAudioTranscription: env.BRAIN_WORDS === '0' || !P.vocabulary ? {} : { customVocabulary: P.vocabulary }, outputAudioTranscription: {},
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 850, prefixPaddingMs: 120 }, turnCoverage: 'TURN_INCLUDES_ONLY_ACTIVITY' }, contextWindowCompression: { triggerTokens: 20000, slidingWindow: { targetTokens: 8000 } } } });
-      ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.count(m.usageMetadata); if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.queue.push(m); this.wake?.(); } };
+      ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.count(m.usageMetadata); this.heard += m.serverContent?.inputTranscription?.text || ''; if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.queue.push(m); this.wake?.(); } };
       ws.onclose = e => { this.queue.push({ closed: `${e.code} ${e.reason}` }); this.wake?.(); no(new Error(`${e.code} ${e.reason}`.slice(0, 300))); };
       ws.onerror = () => {};
     });
     this.open.catch(() => {});
   }
-  send(o) { this.ws.send(JSON.stringify(o)); }
+  send(o) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
+  context(t) { this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: false } }); }
+  /// As in the app: the microphone stays on, and the screen follows as soon as a voice is heard.
+  async speak(text, screen) {
+    const a = await speech(text), quiet = Buffer.alloc(3200), mic = b => this.send({ realtimeInput: { audio: { data: b.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
+    await this.open; clearInterval(this.mic); this.heard = '';
+    for (let i = -3; i * 3200 < a.length; i++) { mic(i < 0 ? quiet : a.subarray(i * 3200, i * 3200 + 3200)); if (i === 4 && screen) this.context(screen); await pause(95); }
+    this.mic = setInterval(() => mic(quiet), 100);
+  }
   parts = [];
   text(t) { this.parts.push({ text: t }); }
-  answer(responses) { this.given = responses.map(({ call, response: { picture, ...response } }) => { if (picture) this.send({ realtimeInput: { video: { data: picture, mimeType: 'image/jpeg' } } }); return { id: call.id, name: call.name, response }; }); }
+  answer(responses) { this.given = responses.map(({ call, response: { picture, ...response } }) => ({ id: call.id, name: call.name, response, ...(picture ? { parts: [{ inlineData: { mimeType: 'image/jpeg', data: picture } }] } : {}) })); }
   async next() {
     await this.open; const t0 = Date.now(); let said = '';
     if (this.given) { this.send({ toolResponse: { functionResponses: this.given } }); this.given = null; }
@@ -403,7 +425,7 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
       if (m.serverContent?.turnComplete) { this.took(t0); return { calls: [], said }; }
     }
   }
-  close() { this.ws.close(); }
+  close() { clearInterval(this.mic); this.ws.close(); }
 }
 
 // ---------------------------------------------------------------- the rules: Agent.swift
@@ -434,16 +456,20 @@ class Agent {
   constructor(world) { this.world = world; }
 
   async command(say, approve) {
-    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {} };
+    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set() };
     if (!this.brain) {
       this.brain = MODEL && LIVE ? new Live() : new Flash(); this.sent = '';
-      if (this.memory.length) this.brain.text('MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n'));
+      const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
+      if (note) if (VOICE) { await this.brain.open; this.brain.context(note); } else this.brain.text(note);
     }
-    w.seen = null; const m = await w.look(), arabic = /[\u0600-\u06ff]/.test(say);
-    this.brain.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say); this.sent = m.text;
-    const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, t0 = Date.now(); let nudged = false, idle = 0;
+    w.seen = null; const m = await w.look(); t.pages.add(m.url); const arabic = /[\u0600-\u06ff]/.test(say);
+    const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again };
+    if (VOICE) await b.speak(say, m.text === this.sent ? '' : m.text + m.glance);
+    else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
+    this.sent = m.text; const t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
       const { calls, said } = await this.brain.next();
+      if (VOICE && !t.steps) { t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
       if (!calls.length) {
         if (!t.steps && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
         t.end = said ? 'talked' : 'nothing'; t.result = said; break;
@@ -455,7 +481,7 @@ class Agent {
     t.model = { ms: b.ms - before.ms, turns: b.turns - before.turns, again: b.again - before.again, slowest: b.slowest };
     if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
     await pause(250); const now = await w.look();
-    this.memory.push(`user said: «${say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
+    this.memory.push(`user said: «${t.heard || say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
     return t;
   }
 
@@ -498,6 +524,7 @@ class Agent {
       if (m.text !== this.sent) {
         end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
         if (still && !look && w.last) end.warning = 'about the click itself: ' + this.noEffect;
+        const known = t.pages.size; if (m.url && t.pages.add(m.url).size > Math.max(known, 4) && (t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind))) { end.warning = `This is page ${t.pages.size} for one question. Answer now with what you found, or say plainly that it isn't there.`; t.guards.push('many pages'); }
         const what = changes(old, m); if (what) { end.changed = what; t.trail.push('   = ' + what.slice(0, 200)); }
       } else {
         end.screen = 'unchanged'; t.still = look ? 0 : t.still + 1;

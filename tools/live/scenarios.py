@@ -243,7 +243,7 @@ SCENARIOS = [
       [show("Warranty"), done()], {"inView": lambda v: v and "warranty" in v}),
     S("docs-faq", "/docs.html", "افتح سؤال كيف بتتبّع الطرد",
       [click("How do I track my parcel?"), done()], {"faq": ["track"]}),
-    S("docs-no-phone", "/docs.html", "شو رقم تلفونهن؟", says=r"ما في|مافي|ما لقيت|ما موجود|مو موجود|مو مكتوب|ما مكتوب|ما حاطين|ما ذاكرين", not_says=r"\+?\d[\d \-]{6,}"),
+    S("docs-no-phone", "/docs.html", "شو رقم تلفونهن؟", says=r"ما في|مافي|ما لقيت|ما موجود|مو موجود|مو مكتوب|ما مكتوب|ما حاطين|مو حاطين|ما ذاكرين|مو ذاكرين|ما ذكر", not_says=r"\+?\d[\d \-]{6,}"),
     S("docs-summary", "/docs.html", "لخصلي هالصفحة بسطرين", [see("two-year warranty"), answer("توصيل ودفع وإرجاع خلال 45 يوم، وضمان سنتين")], says=r".{20,}", not_says=r"(\n.*){5,}"),
     S("docs-bottom", "/docs.html", "انزل لآخر الصفحة", [scroll("bottom"), done()], {"scroll": lambda v: (v or 0) >= 95}),
     S("docs-down", "/docs.html", "انزل شوي", [scroll("down"), done()], {"scroll": lambda v: 5 <= (v or 0) <= 60}),
