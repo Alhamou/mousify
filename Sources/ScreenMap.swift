@@ -324,8 +324,8 @@ final class Walker {
             for box in chains[i].reversed() where homes.contains(where: { spans[box].contains($0) }) { return spans[box].count }
             return Int.max
         }
-        let near = ranked.filter { $0.1 - best < 2 }.map(\.0).filter { !homes.contains($0) || low(items[$0].place).contains(low(near)) }
-        return near.min { (distance($0), abs($0 - homes[0])) < (distance($1), abs($1 - homes[0])) }.map { items[$0] }
+        let close = ranked.filter { $0.1 - best < 2 }.map(\.0).filter { !homes.contains($0) || low(items[$0].place).contains(low(near)) }
+        return close.min { (distance($0), abs($0 - homes[0])) < (distance($1), abs($1 - homes[0])) }.map { items[$0] }
     }
 }
 
