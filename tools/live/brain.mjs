@@ -529,6 +529,8 @@ const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون
   'the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my').split(' '));
 const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة ' +
   'last first second third latest newest oldest recent cheapest biggest largest smallest next previous top').split(' '));
+const DEEDS = new Set(('إلغاء الغاء حذف إزالة ازالة تعديل تغيير تحرير إضافة اضافة حفظ إرسال ارسال نسخ مشاركة طباعة فتح إغلاق اغلاق عرض تحميل تنزيل رفع بحث تأكيد حجز دفع شراء إنشاء انشاء تجديد إيقاف ايقاف تشغيل ' +
+  'cancel delete remove edit change add save send copy share print open close view show hide download upload search confirm book pay buy create new rename move archive reply forward manage renew pause resume start stop').split(' '));
 function sound(w) {
   w = w.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''); let s = '';
   if (/[\u0600-\u06ff]/.test(w)) w = [...w].map(c => ARABIC[c] || '').join(''); else for (const [a, b] of LATIN) w = w.replaceAll(a, b);
@@ -546,7 +548,7 @@ function sounds(text, spoken) {
 }
 const onlyDeed = said => { const all = said.toLowerCase().split(/\P{L}+/u).filter(Boolean), told = all.filter(w => !SMALL.has(w)); return told.length === 1 && (ARABIC_TEXT.test(told[0]) ? !told[0].startsWith('ال') && /(ها|ه|و|هن|هم)$/.test(told[0]) : /^(it|this|that|them)$/.test(all.at(-1))); };
 function rivals(chosen, others, said, twins) {
-  if (said.toLowerCase().split(/\P{L}+/u).some(w => PICKS.has(w))) return [];
+  const words = s => s.toLowerCase().split(/\P{L}+/u); if (words(said).some(w => PICKS.has(w)) || !twins && words(chosen).some(w => DEEDS.has(w))) return [];
   const s = sounds(said, true), own = sounds(chosen), hit = [...own].filter(w => s.has(w) || [...s].some(x => x.length > 3 && x.startsWith(w))), key = x => [...x].sort().join(), seen = new Set([key(own)]);
   if (!hit.length) return twins && onlyDeed(said) ? others.filter(o => !seen.has(key(sounds(o))) && seen.add(key(sounds(o)))) : [];
   return others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
@@ -565,6 +567,14 @@ function questionCue(s) {
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
 }
 
+/// Agent.misses: does it say that something can't be found?
+const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+/// Browser.address, and Agent.travels: do the user's own words lead there?
+function address(text) { const t = text.trim(); try { const u = new URL(/^https?:/i.test(t) ? t : (/^(localhost|127\.)/.test(t) ? 'http://' : 'https://') + t); return /\s/.test(t) || !/\.|^localhost$/.test(u.hostname) ? null : u; } catch { return null; } }
+function travels(said, url) {
+  const site = url.hostname.split('.').reduce((a, b) => b.length > a.length ? b : a, ''), words = sounds(said, true);
+  return said.toLowerCase().includes(site) || [...sounds(site)].some(w => words.has(w)) || /[غجقك]و[غجقك]ل|[إا]نترن[يت]|(^|[^ء-ي])(ال)?نت($|[^ء-ي])|موقع|جيميل|\b(google|web|internet|online|website|site|gmail)\b/i.test(said);
+}
 /// Agent.wish: which way the user wants a switch
 function wish(said) {
   const s = said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'), has = (ar, en) => new RegExp(`(^|[^ء-ي])[وف]?(${ar})(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(${en})\\b`).test(s);
@@ -677,7 +687,8 @@ class Agent {
       if (m.text !== this.sent) {
         end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
         if (still && !look && w.last) end.warning = 'about the click itself: ' + this.noEffect;
-        const known = t.pages.size; if (m.url && t.pages.add(m.url).size > Math.max(known, 4) && (t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind))) { end.warning = `This is page ${t.pages.size} for one question. Answer now with what you found, or say plainly that it isn't there.`; t.guards.push('many pages'); }
+        const known = t.pages.size, asks = t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind); if (m.url && t.pages.add(m.url).size > Math.max(known, 4) && asks) { end.warning = `This is page ${t.pages.size} for one question. Answer now with what you found, or say plainly that it isn't there.`; t.guards.push('many pages'); }
+        else if (asks && t.steps > 9) { end.warning = `${t.steps} steps for one question are too many. Answer now with what you found, or say plainly that you couldn't find it.`; t.guards.push('many steps'); }
         const what = changes(old, m); if (what) { end.changed = what; t.trail.push('   = ' + what.slice(0, 200)); }
       } else {
         end.screen = 'unchanged'; t.still = look ? 0 : t.still + 1;
@@ -700,8 +711,19 @@ class Agent {
     const no = front ? once('closes the tab', `Something is open on the page itself: ${front}. When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, without agreeing to anything. Only if they mean the whole tab, make the same call again.`)
       : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in Syrian Arabic and call ${c.name} again.`) : null;
     if (no) return no;
+    if (['ask', 'answer'].includes(c.name) && !t.acted && !t.calls.includes('read_page') && misses(c.args.text || '')) {
+      const m = this.world.map, away = !!m.glance, shut = m.items.filter(i => (/^(select|menu|combo)$/.test(i.role) || i.name.includes('[closed]') || /[▾▼⌄˅]$|search|بحث|ابحث/i.test(i.label)) && !i.name.includes('[disabled]')).map(i => `«${i.label}»`);
+      const look = (shut.length || away) && once('did not look', `You say that it isn't there, but you have not looked yet. It may be ${shut.length ? `behind ${shut.slice(0, 4).join(', ')}${away ? ' or ' : ''}` : ''}${away ? 'further down' : ''}. Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.`); if (look) return look;
+    }
+    const to = c.name === 'open_url' && address(c.args.url || '');
+    if (to) {
+      const here = /^https?:/.test(this.world.map.url || '') && new URL(this.world.map.url).hostname;
+      const no = !t.acted && here && to.hostname !== here && !travels(t.request, to) ? once('leaves the page', `The user is looking at a page of ${here} and most likely means something on it: look here first (its menus and lists, its search field, read_page). Only if their words have nothing to do with this site, make the same call again.`) : null; if (no) return no;
+      if (t.warned['opened ' + to]) { const again = !t.warned[`opened ${to} again`]; t.warned[`opened ${to} again`] = true; if (again) return ['same address again', "You opened this address already for this request, and it won't show more the second time. Read what is there (wait first if it is still loading), or say what you found. Only if you must go back to it, make the same call again."]; }
+      t.warned['opened ' + to] = true;
+    }
     if (c.name === 'answer' && !t.worked && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', 'You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn\'t done.'); if (none) return none; }
-    if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
+    if (c.name === 'done' && question && t.steps > 1 && t.refusals < (t.kind === 'action' && t.worked ? 1 : 2)) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }
   get noEffect() {

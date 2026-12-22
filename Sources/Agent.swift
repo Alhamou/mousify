@@ -642,6 +642,9 @@ final class Agent {
                 if let u = m.url, pages.insert(u).inserted, isQuestion, pages.count > 4 {
                     r["warning"] = "This is page \(pages.count) for one question. Answer now with what you found, or say plainly that it isn't there."
                     guards.append("many pages")
+                } else if isQuestion, steps > 9 {
+                    r["warning"] = "\(steps) steps for one question are too many. Answer now with what you found, or say plainly that you couldn't find it."
+                    guards.append("many steps")
                 }
                 if let old, let what = m.changes(since: old) {
                     r["changed"] = what; Log.d("  📐 \(what)")
@@ -727,11 +730,28 @@ final class Agent {
            text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
             return ("wrong language", "The user speaks Arabic. Write it in Syrian Arabic and call \(c.name) again.")
         }
+        if ["ask", "answer"].contains(c.name), acted == 0, !callLog.contains("read_page"), Agent.misses(c.args["text"] as? String ?? ""), let m = map {
+            let shut = unopened(m)
+            if !shut.isEmpty || !away.isEmpty, warned.insert("did not look").inserted {
+                return ("did not look", "You say that it isn't there, but you have not looked yet. It may be " + (shut.isEmpty ? "" : "behind \(shut.prefix(4).joined(separator: ", "))" + (away.isEmpty ? "" : " or ")) + (away.isEmpty ? "" : "further down") +
+                        ". Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.")
+            }
+        }
+        if c.name == "open_url", let to = Browser.address(c.args["url"] as? String ?? "") {
+            if acted == 0, let here = map?.url.flatMap({ URL(string: $0)?.host }), to.host != here, !Agent.travels(request, to: to), warned.insert("leaves the page").inserted {
+                return ("leaves the page", "The user is looking at a page of \(here) and most likely means something on it: look here first (its menus and lists, its search field, read_page). " +
+                        "Only if their words have nothing to do with this site, make the same call again.")
+            }
+            if !warned.insert("opened \(to)").inserted, warned.insert("opened \(to) again").inserted {
+                return ("same address again", "You opened this address already for this request, and it won't show more the second time. Read what is there (wait first if it is still loading), or say what you found. " +
+                        "Only if you must go back to it, make the same call again.")
+            }
+        }
         if c.name == "answer", !worked, cue == .none, Agent.claims(c.args["text"] as? String ?? ""), warned.insert("nothing was done").inserted {
             return ("nothing was done", "You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. " +
                     "Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn't done.")
         }
-        if c.name == "done", isQuestion, steps > 1, refusals < 2 {     // done as the only call = chatter / "not for me"
+        if c.name == "done", isQuestion, steps > 1, refusals < (kind == "action" && worked ? 1 : 2) {     // done as the only call = chatter / "not for me"
             refusals += 1
             return ("done on a question",
                     "The user asked a question" + (intent.isEmpty ? "" : " (\(intent))") + ". Don't end with done: call answer " +
@@ -746,6 +766,28 @@ final class Agent {
         let verbs = "تم|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت"
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
+    }
+
+    /// Whether an answer or a question says that something can't be found: «مو موجود», "I don't see it".
+    static func misses(_ text: String) -> Bool {
+        let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
+        return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|" +
+                       "\\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\\b", options: .regularExpression) != nil
+    }
+
+    /// Whether the user's own words lead to that address: they name the site, or the web.
+    static func travels(_ said: String, to url: URL) -> Bool {
+        let site = (url.host ?? "").split(separator: ".").max { $0.count < $1.count }.map(String.init) ?? ""
+        return said.lowercased().contains(site) || !Names.sounds(said, spoken: true).isDisjoint(with: Names.sounds(site))
+            || said.range(of: "[غجقك]و[غجقك]ل|[إا]نترن[يت]|(^|[^ء-ي])(ال)?نت($|[^ء-ي])|موقع|جيميل|\\b(google|web|internet|online|website|site|gmail)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Where on the page something may be that isn't on the screen: closed menus and lists, the search field.
+    private func unopened(_ m: ScreenMap) -> [String] {
+        m.items.filter { i in
+            (["select", "menu", "combo", "search"].contains(i.role) || i.marks.contains("closed") || i.label.range(of: "[▾▼⌄˅]$|search|بحث|ابحث", options: [.regularExpression, .caseInsensitive]) != nil)
+                && !i.marks.contains("disabled") && (m.tree.page == nil || m.tree.isInPage(i))
+        }.map { "«\($0.label)»" }
     }
 
     /// «طفي …», "turn … off": which way the user wants a switch. nil when that isn't said, or both are.

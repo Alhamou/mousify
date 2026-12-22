@@ -1,0 +1,27 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>صالون نور · حجز موعد</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>.cal{width:auto;border-collapse:separate;border-spacing:4px;background:none}.cal th,.cal td{border:0;padding:0;text-align:center;font-size:13px}.cal button{width:62px;height:38px;padding:0}button.sel{background:var(--go);color:#fff}.offer{background:#fff6dd;padding:10px 16px;border-radius:10px}</style>
+<body><script>
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'], MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
+const KINDS = [['cut', 'قص شعر', '15 €'], ['colour', 'صبغة', '45 €'], ['skin', 'تنظيف بشرة', '30 €']], today = new Date();
+const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'), first = d => new Date(d.getFullYear(), d.getMonth(), 1), named = d => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+const pick = { service: null, date: null, time: null }; let view = first(today), times = [], moving = false;
+function month() {      // as most of them are: only numbers, under the names of the days
+  const from = new Date(view); from.setDate(1 - view.getDay()); const weeks = [];
+  for (const d = from; d.getMonth() === view.getMonth() || d < view; ) weeks.push(DAYS.map(() => { const x = new Date(d); d.setDate(d.getDate() + 1); return x; }));
+  const choose = d => { pick.date = iso(d); pick.time = null; times = null; draw(); setTimeout(() => { times = Lab.S.times || ['09:00', '10:30', '12:00', '15:00', '16:30']; draw(); }, 700); }, turn = n => { view = new Date(view.getFullYear(), view.getMonth() + n, 1); draw(); };
+  return [el('div.row.between', { style: 'max-width:460px' }, el('button.icon', { 'aria-label': 'الشهر السابق', disabled: view <= first(today), onclick: () => turn(-1) }, icon('right')), el('b', {}, `${MONTHS[view.getMonth()]} ${view.getFullYear()}`), el('button.icon', { 'aria-label': 'الشهر التالي', onclick: () => turn(1) }, icon('left'))),
+    el('table.cal', {}, el('thead', {}, el('tr', {}, DAYS.map(t => el('th', {}, t)))), el('tbody', {}, weeks.map(w => el('tr', {}, w.map(d => el('td', {}, d.getMonth() !== view.getMonth() ? null : el('button' + (iso(d) === pick.date ? '.sel' : ''), { disabled: iso(d) <= iso(today), onclick: () => choose(d) }, String(d.getDate()))))))))];
+}
+function draw() {
+  const b = Lab.S.booked, code = Lab.S.code, open = !b || moving;
+  const confirm = () => { Lab.put('booked', { ...pick }); moving = false; draw(); toast('تم تأكيد الموعد'); };
+  swap(document.body, topbar('صالون نور', [['حجز موعد', '/booking.html'], ['المحادثات', '/chat.html']]), el('main', {}, el('h1', {}, 'حجز موعد'), el('p.offer', {}, 'زبون جديد؟ بالكود ', el('b', {}, 'HALA10'), ' بتوفّر 10%'),
+    b && el('div.card', {}, el('h2', { style: 'margin-top:0' }, 'موعدك'), el('p', {}, `${KINDS.find(k => k[0] === b.service)[1]} · ${named(new Date(b.date + 'T12:00'))} · الساعة ${b.time}`),
+      el('div.row', {}, el('button', { onclick: () => { moving = true; Object.assign(pick, b, { date: null, time: null }); times = []; view = first(new Date(b.date + 'T12:00')); draw(); } }, 'تغيير الموعد'), el('button.danger', { onclick: () => { Lab.put('booked', null); Lab.put('dropped', true); draw(); } }, 'إلغاء الموعد'))),
+    open && [el('h2', {}, 'الخدمة'), el('div.row', {}, KINDS.map(([k, t, p]) => el('label', {}, el('input', { type: 'radio', name: 'service', checked: pick.service === k, onchange: () => { pick.service = k; draw(); } }), ` ${t} · ${p}`))),
+      el('h2', {}, 'اليوم'), month(), el('h2', {}, 'الساعة'), times === null ? el('p.soft', { role: 'status' }, 'جاري التحميل…') : !pick.date ? el('p.soft', {}, 'اختر اليوم أولاً') : el('div.row', {}, times.map(t => el('button' + (t === pick.time ? '.sel' : ''), { 'aria-pressed': String(t === pick.time), onclick: () => { pick.time = t; draw(); } }, t))),
+      el('h2', {}, 'كود الخصم'), el('form.row', { onsubmit: e => { e.preventDefault(); Lab.put('code', e.target.code.value.trim()); draw(); } }, el('input', { name: 'code', 'aria-label': 'كود الخصم', value: code || '', dir: 'ltr' }), el('button', {}, 'تطبيق'), code && el('span' + (code === 'HALA10' ? '.ok' : '.bad'), {}, code === 'HALA10' ? 'انحسم 10%' : 'الكود غير صالح')),
+      el('p', { style: 'margin-top:20px' }, el('button.primary', { disabled: !(pick.service && pick.date && pick.time), onclick: confirm }, 'تأكيد الحجز'))]));
+}
+Lab.boot(draw);
+</script></body></html>

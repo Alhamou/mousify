@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2                  # a job that waits a quarter of an hour for a free Mac is cancelled by GitHub
       matrix:
         run:                             # everything through the default engine; what differs through the other one, and spoken
           - --engine live --shard 1/3

@@ -297,7 +297,7 @@ class Script:
 
     def do_go(self, st):
         if "open_url" in self.tools:
-            yield from self.call("open_url", {"url": st["url"]})
+            yield from self.call("open_url", {"url": st["url"]}, bool(st.get("refuse")))
             return
         yield from self.call("press_keys", {"combo": "cmd+l"})
         yield from self.call("type_text", {"text": st["url"], "submit": True})

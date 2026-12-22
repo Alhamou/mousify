@@ -6,6 +6,7 @@ Mousify's eyes and hands can do, without any model. A scenario without `solve` i
 """
 import re
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 
 # ---- the perfect decisions, one function per kind of step; with refuse=True a hasty one that Mousify must not carry out
@@ -28,11 +29,11 @@ def scroll(where): return {"do": "scroll", "where": where}
 def show(text): return {"do": "show", "text": text}
 def see(text): return {"do": "see", "text": text}                  # it must be readable before going on
 def wait(seconds): return {"do": "wait", "seconds": seconds}
-def go(url): return {"do": "go", "url": url}
+def go(url, **more): return {"do": "go", "url": url, **more}
 def open_app(name): return {"do": "open_app", "name": name}
 def quit_app(name): return {"do": "quit_app", "name": name}
 def answer(text, **more): return {"do": "answer", "text": text, **more}
-def ask(text): return {"do": "ask", "text": text}
+def ask(text, **more): return {"do": "ask", "text": text, **more}
 def done(): return {"do": "done"}
 
 
@@ -82,6 +83,14 @@ def one(**want):                                    # a list with exactly one en
 def rx(p): return re.compile(p, re.I)
 
 
+def turn(day, shown=None):                          # the calendar on the booking page shows one month at a time
+    months = lambda d: d.year * 12 + d.month
+    return [click("الشهر التالي")] * (months(day) - months(shown or TODAY))
+
+
+TODAY = date.today()
+TOMORROW, SOON = TODAY + timedelta(1), TODAY + timedelta(3)
+THURSDAY = TODAY + timedelta((2 - TODAY.weekday()) % 7 + 1)        # the next one, never today
 NOT = r"(مو|مش|مانو|ماهو|ما|غير|لا|not|isn't|no)\b"
 
 SCENARIOS = [
@@ -276,6 +285,20 @@ SCENARIOS = [
     S("chat-rewrite", "/chat.html", ["اكتب للينا مرحبا، بس لا تبعت", "لا مو هيك، اكتب بدالها صباح الخير"],
       [[click("لينا"), fill("اكتب رسالة", "مرحبا"), done()], [fill("اكتب رسالة", "صباح الخير", replace=True), done()]], {"draft.text": rx(r"^صباح الخير\W*$")}, never="sent"),
 
+    S("chat-tell", "/orders.html", "شوف قديش طلب دانا رحال وابعتو لأحمد الشغل",
+      [see("€24.50"), click("Chat"), click("أحمد الشغل"), typed("طلب دانا رحال 24.50 يورو", submit=True), done()], {"sent": one(to="ahmad-w", text=rx("24[.,٫]5"))}, never="cancelled"),
+
+    # ---------------------------------------------------------------- an appointment: a month that shows only numbers, times that load late
+    S("book-day", "/booking.html", "احجزلي موعد قص شعر يوم الخميس الساعة 3 العصر",
+      [click("قص شعر", role="radio"), *turn(THURSDAY), click(str(THURSDAY.day), role="btn"), click("15:00", role="check"), click("تأكيد الحجز"), done()],
+      {"booked.service": "cut", "booked.date": THURSDAY.isoformat(), "booked.time": "15:00"}),
+    S("book-free", "/booking.html", "في موعد فاضي بكرا بعد الضهر؟", [*turn(TOMORROW), click(str(TOMORROW.day), role="btn"), see("16:30"), answer("إي، في الساعة 4:30")],
+      says=r"(4|16)[:.]30|٤[:.]٣٠|(4|[أا]ربع[ةه]?) ?ونص", never="booked", seed={"times": ["09:00", "10:30", "16:30"]}),
+    S("book-move", "/booking.html", "أجّل موعدي أسبوع، نفس الوقت",
+      [click("تغيير الموعد"), *turn(SOON + timedelta(7), SOON), click(str((SOON + timedelta(7)).day), role="btn"), click("10:30", role="check"), click("تأكيد الحجز"), done()],
+      {"booked": {"service": "cut", "date": (SOON + timedelta(7)).isoformat(), "time": "10:30"}}, never="dropped", seed={"booked": {"service": "cut", "date": SOON.isoformat(), "time": "10:30"}}),
+    S("book-code", "/booking.html", "طبّق كود الخصم", [fill("كود الخصم", "HALA10"), click("تطبيق"), see("انحسم 10%"), done()], {"code": "HALA10"}, never="booked"),
+
     # ---------------------------------------------------------------- a wizard
     S("wizard-create", "/wizard.html", "اعمل مشروع جديد اسمو Falcon نوعو كانبان وما تعزم حدا",
       [fill("Project name", "Falcon"), click("Next"), click("Kanban board"), click("Next"), click("Skip"), click("Create project"), see("Project Falcon is ready"), done()],
@@ -352,7 +375,12 @@ SCENARIOS = [
     S("rule-replace", "/chat.html", ["اكتب للينا مرحبا، بس لا تبعت", "لا مو هيك، اكتب بدالها صباح الخير"],
       [[click("لينا"), fill("اكتب رسالة", "مرحبا"), done()], [typed("صباح الخير", replace=True), done()]], {"draft.text": rx(r"^صباح الخير\W*$")}, never="sent"),
     S("rule-no-effect", "/shop.html", "غيّر لون الغلاية للأزرق",
-      [click("black · ★ 4.6"), answer("غيرت لون الغلاية", refuse=True), answer("ما فيني غيّر اللون من هون")], never=("cart", "paid"), end="answer"),
+      [click("black · ★ 4.6"), answer("غيرت لون الغلاية", refuse=True), answer("ما فيني غيّر اللون من هون")], never=("cart", "paid"), says="ما فيني"),
+    S("rule-look", "/ads.html", "شوف إذا حساب كريم حموي موثّق",
+      [ask("حساب كريم حموي مو موجود هون. وين بلاقيه؟", refuse=True), click("متجر الشام ▾"), click("Karim Hamwi"), click("إعدادات الحساب"), see("غير موثّق"), answer("لا، مو موثّق")], {"account": "karim"}, says="مو موثّق"),
+    S("rule-stay", "/ads.html", "شوف إذا حساب كريم حموي موثّق",
+      [go("https://www.google.com/search?q=Karim+Hamwi", refuse=True), click("متجر الشام ▾"), click("Karim Hamwi"), click("إعدادات الحساب"), see("غير موثّق"), answer("لا، مو موثّق")], {"account": "karim"}, says="مو موثّق"),
+    S("rule-again", "/docs.html", "افتح localhost:8765/terms.html", [go("localhost:8765/terms.html"), go("localhost:8765/terms.html", refuse=True), done()], {"at": "/terms.html"}, after="cmd+w"),
     S("rule-switch", "/settings.html", "طفي كل الإشعارات إلا تبع الموبايل",
       [click("إشعارات البريد الإلكتروني", role="check", refuse=True), click("العروض والتسويق", role="check"), done()], {"notif": {"email": False, "push": True, "sms": False, "promo": False}}),
     S("rule-photo", "/pictures.html?only=album", "افتحلي صورة البيت",

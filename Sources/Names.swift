@@ -20,6 +20,11 @@ enum Names {
         آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة \
         last first second third latest newest oldest recent cheapest biggest largest smallest next previous top
         """.split(whereSeparator: \.isWhitespace).map(String.init))
+    /// What buttons do. Of «تغيير الموعد» and «إلغاء الموعد» the model took one for its verb, not because it overlooked the other.
+    private static let deeds: Set<String> = Set("""
+        إلغاء الغاء حذف إزالة ازالة تعديل تغيير تحرير إضافة اضافة حفظ إرسال ارسال نسخ مشاركة طباعة فتح إغلاق اغلاق عرض تحميل تنزيل رفع بحث تأكيد حجز دفع شراء إنشاء انشاء تجديد إيقاف ايقاف تشغيل
+        cancel delete remove edit change add save send copy share print open close view show hide download upload search confirm book pay buy create new rename move archive reply forward manage renew pause resume start stop
+        """.split(whereSeparator: \.isWhitespace).map(String.init))
     private static let prefixes = ["وال", "بال", "عال", "هال", "لل", "ال", "و", "ل", "ب", "ع", "ه"]
 
     static func sound(_ word: String) -> String {
@@ -45,7 +50,8 @@ enum Names {
     /// Haddad. When only one of them is named in full («Orbit Mouse», and there is an Orbit Mouse Pro), it is that one.
     /// `twins`: the same button in every row, which «ضيفها» alone doesn't tell apart.
     static func rivals(of chosen: String, among others: [String], said: String, twins: Bool = false) -> [String] {
-        if said.lowercased().split(whereSeparator: { !$0.isLetter }).contains(where: { picks.contains(String($0)) }) { return [] }
+        func words(_ s: String) -> [String] { s.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init) }
+        if words(said).contains(where: picks.contains) || !twins && words(chosen).contains(where: deeds.contains) { return [] }
         let s = sounds(said, spoken: true), own = sounds(chosen)
         let hit = own.filter { w in s.contains(w) || s.contains { $0.count > 3 && $0.hasPrefix(w) } }          // Sep, September
         var seen: Set<Set<String>> = [own]

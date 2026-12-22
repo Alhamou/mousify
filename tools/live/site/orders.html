@@ -19,7 +19,7 @@ addEventListener('pointerdown', e => { const b = e.target.closest?.('[data-order
 addEventListener('keydown', e => { const b = document.activeElement?.closest?.('[data-order]'); if (b && ['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); openMenu(b, O.find(o => o[0] === +b.dataset.order)); } });
 const status = o => (Lab.S.cancelled || []).includes(o[0]) ? 'Cancelled' : o[4];
 function draw() {
-  swap(document.body, topbar('Nour Admin', [['Orders', '/orders.html'], ['Billing', '/billing.html'], ['Store', '/shop.html']]), el('main', {}, el('h1', {}, 'Orders'),
+  swap(document.body, topbar('Nour Admin', [['Orders', '/orders.html'], ['Billing', '/billing.html'], ['Store', '/shop.html'], ['Chat', '/chat.html']]), el('main', {}, el('h1', {}, 'Orders'),
     el('table', {}, el('thead', {}, el('tr', {}, ['Order', 'Customer', 'Date', 'Amount', 'Status', ''].map(t => el('th', {}, t)))), el('tbody', {}, O.filter(o => !(Lab.S.deleted || []).includes(o[0])).map(o => el('tr', {},
       el('td', {}, '#' + o[0]), el('td', {}, o[1]), el('td', {}, o[2]), el('td', {}, '€' + o[3].toFixed(2)), el('td', {}, el('span.tag', {}, status(o))), el('td', {}, el('button.icon', { 'data-order': o[0], 'aria-haspopup': 'menu', 'aria-label': 'Actions' }, icon('more')))))))));
 }
