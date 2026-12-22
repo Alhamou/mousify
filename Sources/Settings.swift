@@ -7,7 +7,8 @@ import SwiftUI
 
 /// What macOS and the engines need before Mousify can work, read fresh each time the window asks.
 final class Setup: ObservableObject {
-    @Published var accessibility = false, screen = false
+    @Published var accessibility = false
+    @Published var screen = false
     @Published var microphone = AVAuthorizationStatus.notDetermined
     @Published var keys: [String: String] = [:]            // name of a key → where it was found
     static let gemini = "GEMINI_API_KEY", openAI = "OPENAI_API_KEY"
