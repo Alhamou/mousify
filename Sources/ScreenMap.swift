@@ -350,13 +350,21 @@ final class Walker {
                 texts = first.count <= 12 && t.count > 1 ? first + " " + t[1] : first                       // "#1042 Dana Rahal"
             }
         }
-        if !texts.isEmpty { return String(texts.prefix(40)) }
-        // a flat list: the text just before it, when no look-alike comes in between
-        for j in stride(from: i - 1, through: max(0, i - 6), by: -1) {
+        if texts.contains(where: \.isLetter) { return String(texts.prefix(40)) }
+        // Safari leaves most boxes out, so a card is often just what stands before its button, back to the button of the card before.
+        // The first card has none before it: it is as long as the shortest of the others.
+        let icon = items[i].label.isEmpty || items[i].label.hasPrefix("icon"), all = lookAlikes.sorted()
+        let back = icon ? 6 : i == all.first ? min(7, zip(all, all.dropFirst()).map { $1 - $0 }.min() ?? 7) - 1 : 10
+        var before: [Item] = []
+        for j in stride(from: i - 1, through: max(0, i - back), by: -1) {
             if lookAlikes.contains(j) { break }
-            if ["text", "h", "link"].contains(items[j].role), items[j].label.count > 1 { return String(items[j].label.prefix(40)) }
+            if ["text", "h", "link"].contains(items[j].role), items[j].label.count > 1 { before.append(items[j]) }
         }
-        return ""
+        // a title says more than a price or a rating; an icon belongs to what is right beside it
+        let titles = icon ? [] : before.filter { $0.role != "text" && $0.label.first?.isLetter == true }
+        let title = titles.first { $0.role == "h" } ?? titles.max { $0.label.count < $1.label.count }
+        let best = title ?? before.first { $0.label.contains(where: \.isLetter) } ?? before.first
+        return String((best?.label ?? texts).prefix(40))
     }
 
     /// How much of the web page there is; nil without a page.

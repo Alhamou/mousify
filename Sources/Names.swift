@@ -38,7 +38,11 @@ enum Names {
     static func sounds(_ text: String, spoken: Bool = false) -> Set<String> {
         var all: Set<String> = []
         for w in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) where !spoken || !small.contains(w) {
-            if w.allSatisfy(\.isNumber) { all.insert(w.compactMap { $0.wholeNumberValue.map(String.init) }.joined()); continue }
+            if w.allSatisfy(\.isNumber) {          // 09 is 9, and the zeros of 15:00 say nothing
+                let n = w.compactMap { $0.wholeNumberValue.map(String.init) }.joined().drop { $0 == "0" }
+                if !n.isEmpty { all.insert(String(n)) }
+                continue
+            }
             var forms = [w]
             for p in spoken ? prefixes : ["ال"] where w.hasPrefix(p) && w.count > p.count + 2 { forms.append(String(w.dropFirst(p.count))) }
             all.formUnion((spoken ? forms : forms.suffix(1)).map(sound).filter { $0.count > 1 })

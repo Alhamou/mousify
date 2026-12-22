@@ -61,6 +61,7 @@ class Script:
         if "tools" not in body:
             return self.eyes(body)
         self.tools = {f["name"]: f for g in body.get("tools", []) for f in g.get("functionDeclarations", [])}
+        self.live = "generationConfig" not in body              # LiveSession, as serve.py hands it on
         number, given = self.read(body["contents"])
         fresh = number not in self.players
         if fresh:
@@ -151,11 +152,11 @@ class Script:
             inside = [it for it in found if norm(near) in norm(it.place)]
             if inside:
                 return inside[0]
-            if not home:
-                return None
-            h = home[0]                                       # same row first, then the next one in reading order
-            row = [it for it in found if abs(it.y - h.y) < 16] or [it for it in found if it.id > h.id and it.y - h.y < 120]
-            return min(row, key=lambda it: (abs(it.x - h.x) if abs(it.y - h.y) < 16 else 0, it.id)) if row else None
+            for h in home:                                    # same row first, then the next one in reading order
+                row = [it for it in found if abs(it.y - h.y) < 16] or [it for it in found if it.id > h.id and it.y - h.y < 120]
+                if row:
+                    return min(row, key=lambda it: (abs(it.x - h.x) if abs(it.y - h.y) < 16 else 0, it.id))
+            return None
         return found[n - 1] if len(found) >= n else None
 
     def find(self, on, near=None, role=None, n=1):
@@ -204,7 +205,7 @@ class Script:
 
     def do_named(self, st):
         """The same by its name alone, where Mousify asks its eyes for the place."""
-        if "question" not in self.tools["look"]["parameters"]["properties"]:
+        if not self.live or not self.spot("photo", role="img"):         # Safari doesn't list a canvas without a name
             yield from self.do_look({"page": True, "reads": ""})
             yield from self.do_point(st)
             return
@@ -297,7 +298,8 @@ class Script:
 
     def do_go(self, st):
         if "open_url" in self.tools:
-            yield from self.call("open_url", {"url": st["url"]}, bool(st.get("refuse")))
+            for _ in range(2 if st.get("hasty") and self.live else 1):       # the Live engine gets no way out the first time
+                yield from self.call("open_url", {"url": st["url"]}, bool(st.get("refuse")))
             return
         yield from self.call("press_keys", {"combo": "cmd+l"})
         yield from self.call("type_text", {"text": st["url"], "submit": True})

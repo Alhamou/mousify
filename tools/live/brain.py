@@ -149,7 +149,7 @@ def main():
     ap.add_argument("--bin", default=os.path.join(ROOT, "build/Mousify.app/Contents/MacOS/Mousify"))
     ap.add_argument("--prompt", help="a saved `Mousify --prompt` instead of asking the app")
     ap.add_argument("--voice", nargs="?", const="/tmp/mousify-voice", help="say the commands instead of typing them; the speech is made once and kept in this folder")
-    ap.add_argument("--hear", action="store_true", help="only: what the Live model hears, with and without Mousify's word list (uses the speech that --voice has made)")
+    ap.add_argument("--hear", nargs="?", const="now,names,none", metavar="LISTS", help="only: what the Live model hears, with and without Mousify's word list (uses the speech that --voice has made)")
     ap.add_argument("--pictures", action="store_true", help="let it look at the page as a picture, too")
     ap.add_argument("--out", help="write the results to this file")
     opt = ap.parse_args()
@@ -163,6 +163,7 @@ def main():
         with open(opt.prompt, encoding="utf-8") as f:
             now = json.load(f).get("vocabulary") or []
         lists = {"now": now, "names": [w for w in now if re.search("[A-Za-z]", w) or w in ("كروم", "سفاري", "فيسبوك", "يوتيوب", "واتساب", "جيميل")], "none": []}
+        lists = {k: lists[k] for k in opt.hear.split(",")}
         words = list(dict.fromkeys(w for s in SCENARIOS if not opt.ids or s.id in opt.ids or s.group in opt.ids for w in s.say))
         sys.exit(subprocess.run(["node", os.path.join(HERE, "hear.mjs")], input=json.dumps({"words": words, "lists": lists}).encode(),
                                 env={**os.environ, "BRAIN_MODEL": opt.model, "BRAIN_VOICE": opt.voice or "/tmp/mousify-voice"}).returncode)

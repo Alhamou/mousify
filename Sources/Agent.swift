@@ -741,13 +741,20 @@ final class Agent {
             }
         }
         if c.name == "open_url", let to = Browser.address(c.args["url"] as? String ?? "") {
-            if acted == 0, let here = map?.url.flatMap({ URL(string: $0)?.host }), to.host != here, !Agent.travels(request, to: to), warned.insert("leaves the page").inserted {
-                return ("leaves the page", "The user is looking at a page of \(here) and most likely means something on it: look here first (its menus and lists, its search field, read_page). " +
-                        "Only if their words have nothing to do with this site, make the same call again.")
+            // a hasty model just makes the same call again, so for a question it has to look twice before it is let go
+            let shut = map.map(unopened) ?? [], tries = guards.filter { $0 == "leaves the page" }.count, most = isQuestion && !Engine.current.thinks ? 2 : 1
+            if tries < most, acted == 0, !(shut.isEmpty && callLog.contains("read_page")), let here = map?.url.flatMap({ URL(string: $0)?.host }), to.host != here, !Agent.travels(request, to: to) {
+                let first = shut.isEmpty ? "call read_page" : "open the likeliest of \(shut.prefix(4).joined(separator: ", ")), or call read_page"
+                return ("leaves the page", "The user is looking at a page of \(here) and most likely means something on it. Look here first: \(first). Names may be written a little differently here." +
+                        (tries + 1 < most ? "" : " Only if their words have nothing to do with this site, make the same call again."))
             }
             if !warned.insert("opened \(to)").inserted, warned.insert("opened \(to) again").inserted {
                 return ("same address again", "You opened this address already for this request, and it won't show more the second time. Read what is there (wait first if it is still loading), or say what you found. " +
                         "Only if you must go back to it, make the same call again.")
+            }
+            let place = (to.host ?? "") + to.path
+            if to.query != nil, !warned.insert("1 \(place)").inserted, !warned.insert("2 \(place)").inserted, warned.insert("another search").inserted {
+                return ("another search", "You searched there twice already for this request. Say what you found so far, or ask the user what exactly they mean. Only if the request really needs one more search, make the same call again.")
             }
         }
         if c.name == "answer", !worked, cue == .none, Agent.claims(c.args["text"] as? String ?? ""), warned.insert("nothing was done").inserted {
@@ -777,7 +784,7 @@ final class Agent {
     /// Whether an answer says that something was done: «ضفتها عالسلة», "Added it".
     static func claims(_ text: String) -> Bool {
         let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
-        let verbs = "تم|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت"
+        let verbs = "تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت"
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
     }
@@ -814,6 +821,9 @@ final class Agent {
 
     /// Switches where on and off are not what the user's «شغل» and «طفي» are about: a "Mute" works the other way round, and an "I agree" is only a step.
     static let otherWay = "mute|silen|disturb|block|hide|airplane|agree|accept|confirm|understand|select|كتم|صامت|[إا]زعاج|حظر|[إا]خفاء|طيران|موافق|[أا]وافق|[أا]فهم|ت[أا]كيد|اختيار|تحديد"
+
+    /// Buttons that do something to an item, where a question only wants to know something about it.
+    static let touches = "^(icon:)?((not )?(starred|important)|star|like|follow|subscribe|archive|delete|remove|trash|add to|buy|send|post|publish|block|report|mute|pin|flag|spam|mark as)\\b|^(حذف|[أا]رشفة|[إا]رسال|[إا]ضافة|[أا]ضف|شراء|نشر|كتم|حظر|تثبيت|متابعة$|اشتراك$|[إا]عجاب|نجمة|تمييز)"
 
     /// «سكّر هالشباك» means the notice on the page, not the tab behind it. What is open there, when the call would close the tab.
     private func notice(before c: LiveSession.Call) -> String? {
@@ -1047,6 +1057,11 @@ final class Agent {
                 guards.append("already \(wish)"); Log.d("  ⛔ \(found.name) is \(wish) already")
                 return (["error": "«\(found.label)» is \(wish) already: a click would turn it \(wish == "on" ? "off" : "on"). Leave it and go on with the rest; if nothing is left to do, say that it was \(wish) already. " +
                     "Only if a click really does what the user wants, make the same call again."], .none)
+            }
+            // to read a mail it is easy to hit the star beside it
+            if kind == "question", !["link", "text", "h"].contains(found.role), found.label.range(of: Agent.touches, options: [.regularExpression, .caseInsensitive]) != nil, warned.insert("only a question").inserted {
+                guards.append("only a question"); Log.d("  ⛔ only a question, but it changes something: \(found.name)")
+                return (["error": "The user only asked something, and «\(found.label)» changes something. To read an item, click its title or its row. Only if they asked for this, too, make the same call again."], .none)
             }
             let same = rivals(of: found, in: m)
             if !same.isEmpty, warned.insert("several fit").inserted {

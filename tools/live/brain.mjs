@@ -48,7 +48,7 @@ function eyes(pictures) {
   };
   const read = e => {
     const t = e.tagName, r = e.getAttribute('role'), aria = k => e.getAttribute('aria-' + k), marks = [];
-    let role = BY_ROLE[r] || { BUTTON: 'btn', SUMMARY: 'toggle', SELECT: 'select', TEXTAREA: 'textarea', IMG: 'img', CANVAS: 'img', PROGRESS: 'busy' }[t] || (t === 'A' && e.href ? 'link' : /^H[1-6]$/.test(t) ? 'h' : e.isContentEditable && !e.parentElement?.isContentEditable ? 'textarea' : null);
+    let role = BY_ROLE[r] || { BUTTON: 'btn', SUMMARY: 'toggle', SELECT: 'select', TEXTAREA: 'textarea', IMG: 'img', CANVAS: aria('label') || e.title || e.childElementCount ? 'img' : null, PROGRESS: 'busy' }[t] || (t === 'A' && e.href ? 'link' : /^H[1-6]$/.test(t) ? 'h' : e.isContentEditable && !e.parentElement?.isContentEditable ? 'textarea' : null);
     if (t === 'INPUT') role = r === 'switch' ? 'check' : r === 'combobox' ? 'combo' : { checkbox: 'check', radio: 'radio', range: 'slider', date: 'date', password: 'password', submit: 'btn', button: 'btn' }[e.type] || 'input';
     if (!role) return null;
     if (role === 'busy') { const at = aria('valuenow') || e.getAttribute('value'); return { role: at ? 'text' : 'busy', label: clean(`${aria('label') || (at ? '' : 'loading')} ${at || ''}`), value: '', marks, link: null }; }
@@ -107,11 +107,14 @@ function eyes(pictures) {
         if (n.getAttribute('aria-busy') === 'true') busy = true;
         const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') continue;
         const box = spans.length, r = moved(n.getBoundingClientRect(), x, y), it = read(n);
-        spans.push([items.length, 0]); chain.push(box);
+        // Safari leaves out boxes that say nothing: a card of <div>s is a flat list there. Only one with text or buttons in a line of its own stays.
+        const inline = c => c.nodeType === 3 ? c.data.trim() : c.nodeType === 1 && getComputedStyle(c).display.startsWith('inline');
+        const plain = /^(DIV|SPAN|SECTION)$/.test(n.tagName) && !['role', 'aria-label', 'aria-labelledby'].some(k => n.hasAttribute(k)) && !n.onclick && !(/^(block|inline-block|flow-root)$/.test(s.display) && [...n.childNodes].some(inline));
+        spans.push([items.length, 0]); if (!plain) chain.push(box);
         if (it) add(it, r, n);
         if (/dialog/.test(n.getAttribute('role') || '') || n.tagName === 'DIALOG') dialog = box;
         if (n.tagName === 'IFRAME') { try { walk(n.contentDocument.body, x + r.left, y + r.top); } catch { /* another site */ } } else if (!it || !LEAF.has(it.role)) { if (n.shadowRoot) walk(n.shadowRoot, x, y); walk(n, x, y); }
-        chain.pop(); spans[box][1] = items.length;
+        if (!plain) chain.pop(); spans[box][1] = items.length;
       }
     };
     walk(document.body, 0, 0);
@@ -127,9 +130,11 @@ function eyes(pictures) {
         const t = near.filter(o => o.role === 'text').map(o => o.label), first = t[0] || near[0]?.label;
         if (!texts && first) texts = first.length <= 12 && t.length > 1 ? first + ' ' + t[1] : first;
       }
-      if (texts) return texts.slice(0, 40);
-      for (let j = i - 1; j >= Math.max(0, i - 6); j--) { if (all.includes(j)) break; if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) return items[j].label.slice(0, 40); }
-      return '';
+      if (/\p{L}/u.test(texts)) return texts.slice(0, 40);
+      const icon = /^(icon.*)?$/.test(items[i].label), before = [], back = icon ? 6 : i === all[0] ? Math.min(7, ...all.slice(1).map((k, n) => k - all[n])) - 1 : 10;
+      for (let j = i - 1; j >= Math.max(0, i - back) && !all.includes(j); j--) if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) before.push(items[j]);
+      const titles = icon ? [] : before.filter(o => o.role !== 'text' && /^\p{L}/u.test(o.label)), title = titles.find(o => o.role === 'h') || titles.reduce((a, b) => b.label.length > (a?.label.length || 0) ? b : a, null);
+      return (title || before.find(o => /\p{L}/u.test(o.label)) || before[0])?.label.slice(0, 40) || texts;
     };
     for (const g of Object.values(same)) if (g.length > 1 || ['', 'icon'].includes(items[g[0]].label)) { const p = g.map(i => place(i, g)); if (g.length === 1 || new Set(p).size > 1) g.forEach((i, k) => { items[i].place = p[k]; }); }
     for (const it of items) it.name = `${it.role} "${it.label}"` + (it.value ? ` = "${it.value}"` : '') + (it.place ? ` in "${it.place}"` : '') + it.marks.map(m => ` [${m}]`).join('');
@@ -249,11 +254,17 @@ class World {
     return m;
   }
 
-  /// Look.swift. `area` as it looks now; or, without one, a sheet with only the `plain` items, cut out and enlarged, each under its id
-  async snap(area, plain, about) {
+  /// Look.swift. `area` as it looks now (`trim`: without its empty margins); or, without one, a sheet with only the `plain` items, cut out and enlarged, each under its id
+  async snap(area, plain, about, trim) {
     const shot = (await this.page.screenshot({ type: 'png' })).toString('base64'); this.easel ||= await (await browser.newContext()).newPage();
-    const [jpeg, dots] = await this.easel.evaluate(async ({ shot, plain, area }) => {
+    const [jpeg, dots, part] = await this.easel.evaluate(async ({ shot, plain, area, trim }) => {
       const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob()), c = document.createElement('canvas'), g = c.getContext('2d');
+      if (trim) {
+        const w = area.w / 4 | 0, h = area.h / 4 | 0; c.width = w; c.height = h; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, w, h);
+        const d = g.getImageData(0, 0, w, h).data, on = []; for (let i = 0; i < w * h; i++) if ([0, 1, 2].some(k => Math.abs(d[4 * i + k] - d[k]) > 12)) on.push([i % w, i / w | 0]);
+        const [xs, ys] = [0, 1].map(k => on.map(p => p[k])), low = l => l.reduce((a, b) => Math.min(a, b)), high = l => l.reduce((a, b) => Math.max(a, b));
+        if (on.length) { const x = Math.max(0, 4 * low(xs) - 12), y = Math.max(0, 4 * low(ys) - 12); area = { x: area.x + x, y: area.y + y, w: Math.min(area.w, 4 * high(xs) + 16) - x, h: Math.min(area.h, 4 * high(ys) + 16) - y }; }
+      }
       if (area) { const k = Math.min(1, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
         let x = 6, y = 0, row = 0; const at = [];
         for (const t of plain.slice(0, 40)) { const k = t.big ? Math.min(1, 230 / t.w, 150 / t.h) : Math.min(3, 60 / t.h, 200 / t.w), w = t.w * k, h = t.h * k; if (x + w > 760) { x = 6; y += row; row = 0; } at.push({ ...t, X: x, Y: y + 22, W: w, H: h }); x += Math.max(w, 36) + 12; row = Math.max(row, h + 30); }
@@ -261,9 +272,9 @@ class World {
         for (const t of at) { g.fillStyle = '#ffe400'; g.fillRect(t.X, t.Y - 20, 8 + 10 * String(t.id).length, 18); g.fillStyle = '#000'; g.font = 'bold 15px Helvetica, Arial'; g.fillText(t.id, t.X + 4, t.Y - 6); g.drawImage(img, t.x, t.y, t.w, t.h, t.X, t.Y, t.W, t.H); }
       }
       const s = document.createElement('canvas'); s.width = 160; s.height = Math.max(1, 160 * c.height / c.width | 0); const q = s.getContext('2d'); q.drawImage(c, 0, 0, s.width, s.height);
-      return [c.toDataURL('image/jpeg', 0.6).split(',')[1], [...q.getImageData(0, 0, s.width, s.height).data].filter((_, i) => i % 4 === 1)];
-    }, { shot, plain, area });
-    return { jpeg, dots, area, about };
+      return [c.toDataURL('image/jpeg', 0.6).split(',')[1], [...q.getImageData(0, 0, s.width, s.height).data].filter((_, i) => i % 4 === 1), area];
+    }, { shot, plain, area, trim });
+    return { jpeg, dots, area: part, about };
   }
   box(l, dx = 24, dy = 16) { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - dx), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - dy); return { x, y, w: Math.min(1280, Math.max(...l.map(i => i.x + i.w / 2)) + dx) - x, h: Math.min(660, Math.max(...l.map(i => i.y + i.h / 2)) + dy) - y }; }
   /// The item at a place of the picture `area`: what has an id is clicked by it.
@@ -276,7 +287,7 @@ class World {
     const all = this.map.items, one = all[id - 1]; if (id && !one) return [{ error: `no element ${id} on the current screen` }, 0];
     const plain = whole || one ? [] : all.filter(i => i.label === 'icon' || i.label.startsWith('photo ')).map(i => ({ id: all.indexOf(i) + 1, x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h, big: i.label !== 'icon' }));
     const p = this.seen = one ? await this.around(one, `a picture of ${one.name}`) : plain.length ? await this.snap(null, plain, 'a sheet with everything on screen that has no name, each under its id')
-      : await this.snap(this.box(all.length ? all : [{ x: 640, y: 330, w: 1280, h: 660 }]), [], 'a picture of the page');
+      : await this.snap({ x: 0, y: 0, w: 1280, h: 660 }, [], 'a picture of the page', true);
     p.uid = one?.uid; if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(p.jpeg, 'base64'));
     return [{ result: p.about, picture: p.jpeg }, 0];
   }
@@ -540,7 +551,7 @@ function sound(w) {
 function sounds(text, spoken) {
   const all = new Set();
   for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w && !(spoken && SMALL.has(w)))) {
-    if (/^\p{N}+$/u.test(w)) { all.add([...w].map(c => c >= '٠' && c <= '٩' ? c.charCodeAt(0) - 0x660 : c).join('')); continue; }
+    if (/^\p{N}+$/u.test(w)) { const n = [...w].map(c => c >= '٠' && c <= '٩' ? c.charCodeAt(0) - 0x660 : c).join('').replace(/^0+/, ''); if (n) all.add(n); continue; }
     const forms = [w]; for (const p of spoken ? ['وال', 'بال', 'عال', 'هال', 'لل', 'ال', 'و', 'ل', 'ب', 'ع', 'ه'] : ['ال']) if (w.startsWith(p) && w.length > p.length + 2) forms.push(w.slice(p.length));
     for (const f of (spoken ? forms : forms.slice(-1)).map(sound)) if (f.length > 1) all.add(f);
   }
@@ -570,6 +581,10 @@ function questionCue(s) {
 const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
 /// Agent.misses: does it say that something can't be found?
 const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+/// Agent.touches: buttons that do something to an item
+const TOUCHES = /^(icon:)?((not )?(starred|important)|star|like|follow|subscribe|archive|delete|remove|trash|add to|buy|send|post|publish|block|report|mute|pin|flag|spam|mark as)\b|^(حذف|[أا]رشفة|[إا]رسال|[إا]ضافة|[أا]ضف|شراء|نشر|كتم|حظر|تثبيت|متابعة$|اشتراك$|[إا]عجاب|نجمة|تمييز)/i;
+/// Agent.unopened: where on the page something may be that isn't on the screen
+const unopened = m => m.items.filter(i => (/^(select|menu|combo)$/.test(i.role) || i.name.includes('[closed]') || /[▾▼⌄˅]$|search|بحث|ابحث/i.test(i.label)) && !i.name.includes('[disabled]')).map(i => `«${i.label}»`);
 /// Browser.address, and Agent.travels: do the user's own words lead there?
 function address(text) { const t = text.trim(); try { const u = new URL(/^https?:/i.test(t) ? t : (/^(localhost|127\.)/.test(t) ? 'http://' : 'https://') + t); return /\s/.test(t) || !/\.|^localhost$/.test(u.hostname) ? null : u; } catch { return null; } }
 function travels(said, url) {
@@ -585,7 +600,7 @@ function wish(said) {
 /// Agent.claims: does an answer say that something was done?
 function claims(text) {
   const t = text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');
-  return /(^|[^ء-ي])(?<!ما )(تم|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
+  return /(^|[^ء-ي])(?<!ما )(تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
     || /^(done\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\b)/.test(t);
 }
 
@@ -716,15 +731,21 @@ class Agent {
       : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in Syrian Arabic and call ${c.name} again.`) : null;
     if (no) return no;
     if (['ask', 'answer'].includes(c.name) && !t.acted && !t.calls.includes('read_page') && misses(c.args.text || '')) {
-      const m = this.world.map, away = !!m.glance, shut = m.items.filter(i => (/^(select|menu|combo)$/.test(i.role) || i.name.includes('[closed]') || /[▾▼⌄˅]$|search|بحث|ابحث/i.test(i.label)) && !i.name.includes('[disabled]')).map(i => `«${i.label}»`);
+      const m = this.world.map, away = !!m.glance, shut = unopened(m);
       const look = (shut.length || away) && once('did not look', `You say that it isn't there, but you have not looked yet. It may be ${shut.length ? `behind ${shut.slice(0, 4).join(', ')}${away ? ' or ' : ''}` : ''}${away ? 'further down' : ''}. Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.`); if (look) return look;
     }
     const to = c.name === 'open_url' && address(c.args.url || '');
     if (to) {
       const here = /^https?:/.test(this.world.map.url || '') && new URL(this.world.map.url).hostname;
-      const no = !t.acted && here && to.hostname !== here && !travels(t.request, to) ? once('leaves the page', `The user is looking at a page of ${here} and most likely means something on it: look here first (its menus and lists, its search field, read_page). Only if their words have nothing to do with this site, make the same call again.`) : null; if (no) return no;
+      const shut = unopened(this.world.map), tries = t.guards.filter(g => g === 'leaves the page').length, most = question && LIVE ? 2 : 1;
+      if (tries < most && !t.acted && (shut.length || !t.calls.includes('read_page')) && here && to.hostname !== here && !travels(t.request, to)) {
+        const first = shut.length ? `open the likeliest of ${shut.slice(0, 4).join(', ')}, or call read_page` : 'call read_page';
+        return ['leaves the page', `The user is looking at a page of ${here} and most likely means something on it. Look here first: ${first}. Names may be written a little differently here.${tries + 1 < most ? '' : ' Only if their words have nothing to do with this site, make the same call again.'}`];
+      }
       if (t.warned['opened ' + to]) { const again = !t.warned[`opened ${to} again`]; t.warned[`opened ${to} again`] = true; if (again) return ['same address again', "You opened this address already for this request, and it won't show more the second time. Read what is there (wait first if it is still loading), or say what you found. Only if you must go back to it, make the same call again."]; }
       t.warned['opened ' + to] = true;
+      const place = to.hostname + to.pathname, before = to.search ? (t.searched ||= {})[place] || 0 : 0; if (to.search) t.searched[place] = before + 1;
+      const more = before > 1 && once('another search', 'You searched there twice already for this request. Say what you found so far, or ask the user what exactly they mean. Only if the request really needs one more search, make the same call again.'); if (more) return more;
     }
     if (c.name === 'answer' && !t.worked && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', 'You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn\'t done.'); if (none) return none; }
     const left = ['answer', 'done'].includes(c.name) && this.notTakenBack(t); if (left) return ['the wrong one', left];
@@ -751,6 +772,10 @@ class Agent {
     if (way && it.name.includes(`[${way}]`) && !t.warned[it.name + it.place] && !/mute|silen|disturb|block|hide|airplane|agree|accept|confirm|understand|select|كتم|صامت|[إا]زعاج|حظر|[إا]خفاء|طيران|موافق|[أا]وافق|[أا]فهم|ت[أا]كيد|اختيار|تحديد/i.test(it.label)) {
       t.warned[it.name + it.place] = true; t.guards.push(`already ${way}`);
       return { error: `«${it.label}» is ${way} already: a click would turn it ${way === 'on' ? 'off' : 'on'}. Leave it and go on with the rest; if nothing is left to do, say that it was ${way} already. Only if a click really does what the user wants, make the same call again.` };
+    }
+    if (t.kind === 'question' && !['link', 'text', 'h'].includes(it.role) && TOUCHES.test(it.label) && !t.warned.asked) {
+      t.warned.asked = true; t.guards.push('only a question');
+      return { error: `The user only asked something, and «${it.label}» changes something. To read an item, click its title or its row. Only if they asked for this, too, make the same call again.` };
     }
     const m = this.world.map, name = i => i.place ? `${i.label} · ${i.place}` : i.label, plain = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const away = [...m.glance.matchAll(new RegExp(it.place ? `${it.role} "${plain(it.label)}"[^,]*? in "([^"]+)"` : `${it.role} "([^"]+)"`, 'g'))].map(x => it.place ? `${it.label} · ${x[1]}` : x[1]);
