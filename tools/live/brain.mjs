@@ -951,7 +951,7 @@ class Agent {
     this.world.map = old;                                                          // what the model knows is still the old one
     if (now.gist === old.gist) return await this.world.newLook() ? null : ['no effect', 'Not finished yet: ' + this.noEffect];
     if (now.dialog && !old.dialog) return ['a dialog opened', `Not finished: a dialog opened, «${now.dialog}». Look at it and go on.`];
-    const menu = m => m.items.some(i => i.role === 'mitem'); return menu(now) && !menu(old) ? ['a menu opened', 'Not finished: a menu opened. Look at it and go on.'] : null;
+    const menu = m => m.items.some(i => i.role === 'mitem'); return menu(now) && !menu(old) || this.world.last?.role === 'menu' && !/\[open\]/.test(this.world.last.name) ? ['a menu opened', 'Not finished: a menu opened. Look at it and go on.'] : null;
   }
   /// Agent.settledMap: until something has happened, nothing new is loading and the page holds still
   async settled(kind, old, patient) {

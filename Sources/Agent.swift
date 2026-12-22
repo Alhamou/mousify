@@ -999,6 +999,7 @@ final class Agent {
         guard c.name == "click" else { return nil }
         guard let now = reaction(within: 0.7) else { return newLook() == nil ? ("no effect", "Not finished yet: " + noEffect) : nil }
         if let d = now.tree.dialog, map?.tree.dialog == nil { return ("a dialog opened", "Not finished: a dialog opened, «\(d)». Look at it and go on.") }
+        if lastItem?.role == "menu", lastItem?.marks.contains("open") != true { return ("a menu opened", "Not finished: a menu opened. Look at it and go on.") }       // its entries can come a moment later
         if now.items.contains(where: { $0.role == "mitem" }), map?.items.contains(where: { $0.role == "mitem" }) == false { return ("a menu opened", "Not finished: a menu opened. Look at it and go on.") }
         return nil
     }
