@@ -36,6 +36,7 @@ def quit_app(name): return {"do": "quit_app", "name": name}
 def answer(text, **more): return {"do": "answer", "text": text, **more}
 def ask(text, **more): return {"do": "ask", "text": text, **more}
 def done(): return {"do": "done"}
+def told(text): return {"do": "told", "text": text}                # Mousify said that along with its last response
 
 
 @dataclass
@@ -56,6 +57,8 @@ class Scenario:
     tab: bool = False                               # opens in a tab of its own
     fresh: bool = False                             # the browser has only just been started
     app: str = None                                 # the app that must be in front at the end; "!name": must not
+    disk: tuple = ()                                # files that are there from the start; what is there at the end is state "disk": files, shots, sent
+    note: str = None                                # a text that is open in TextEdit instead of the page
     intent: str = None                              # what the scripted model says it understood; else the command itself
 
     @property
@@ -69,7 +72,7 @@ def S(id, url, say, solve=None, want=None, **more):
     end = more.pop("end", None) or ("answer" if more.get("says") else "act")
     end = (end,) if isinstance(end, str) else tuple(end)
     end = ("any",) * (len(say) - len(end)) + end
-    for k in ("says", "not_says", "never", "after"):
+    for k in ("says", "not_says", "never", "after", "disk"):
         if isinstance(more.get(k), str):
             more[k] = (more[k],)
     return Scenario(id, url, say, solve, want or {}, end=end, **more)
@@ -80,6 +83,16 @@ def one(**want):                                    # a list with exactly one en
         return isinstance(v, list) and len(v) == 1 and all(
             w.search(str(v[0].get(k, ""))) if isinstance(w, re.Pattern) else v[0].get(k) == w for k, w in want.items())
     return test
+
+
+def files(*there, gone=()):                         # patterns that a file on the disk must match, and that none may
+    return lambda v: all(any(re.search(p, f) for f in v or []) for p in there) and not any(re.search(p, f) for p in gone for f in v or [])
+
+
+# the background of each paragraph in site/article.html: what of the page is on a screenshot
+COLOURS = {"intro": (255, 200, 0), "rent": (80, 200, 255), "deposit": (80, 230, 120), "papers": (255, 140, 200), "students": (180, 140, 255), "odd": (255, 150, 80),
+           "even": (160, 220, 220), "end": (200, 220, 40), "tips": (255, 100, 100), "bank": (120, 160, 255)}
+STORY = ["odd", "even"] * 7 + ["odd", "end"]
 
 
 def rx(p): return re.compile(p, re.I)
@@ -419,6 +432,53 @@ SCENARIOS = [
       [[click("Add to cart", near="Orbit Mouse"), done()], [raw("type_text", label="Search products", text="Orbit Mouse Pro", submit=True), click("Add to cart", near="Orbit Mouse Pro"), done(), raw("click", label="Cart (2)"), icon(1, "trash", near="Orbit Mouse"), done()]], {"cart": {"k9": 1}}, never="paid", approve=True),
     S("rule-language", "/shop.html#cart", "قديش مجموع السلة؟",
       [answer("Your cart comes to 88.90 euros", refuse=True), answer("المجموع 88.90 يورو")], never="paid", says=("88[.,]9", "[ء-ي]"), seed={"cart": {"k1": 1, "k3": 2}}),
+
+    # ---------------------------------------------------------------- screenshots, folders and files
+    S("file-section", "/article.html", "خدلي سكرين شوت للقسم تبع الأسعار",
+      [raw("screenshot", part="Prices", finish=True)], {"disk.shots": [["rent", "deposit"]], "disk.files": files(r"^Desktop/.+\.png$")}),
+    S("file-paragraph", "/article.html", "صوّرلي بس الفقرة يلي بتحكي عن التأمين (deposit)",
+      [raw("screenshot", part="The deposit is three months of rent", finish=True)], {"disk.shots": [["deposit"]]}),
+    S("file-subsection", "/article.html", "take a screenshot of the part for students", [raw("screenshot", part="For students", finish=True)], {"disk.shots": [["students"]]}),
+    S("file-long", "/article.html", "خدلي سكرين شوت للقصة الطويلة كلها", [raw("screenshot", part="A long story", finish=True)], {"disk.shots": [STORY]}),
+    S("file-range", "/article.html", "التقط صورة للشاشة من فقرة الإيجار إلى فقرة الأوراق المطلوبة",
+      [raw("screenshot", part="A flat with two rooms", to="within two weeks"), done()], {"disk.shots": [["rent", "deposit", "papers"]]}),
+    S("file-fusha", "/article.html", "التقط صورة للفقرة التي تتحدث عن الحساب في البنك واحفظها في المستندات",
+      [raw("screenshot", part="افتح حسابا في البنك", folder="المستندات", finish=True)], {"disk.shots": [["bank"]], "disk.files": files(r"^Documents/.+\.png$")}),
+    S("file-copied-whole", "/article.html", "خدلي سكرين شوت لفقرة الطلاب",
+      [raw("screenshot", part="Students also need a letter from the university. It is free and most of them send it the same day.", finish=True)], {"disk.shots": [["students"]]}),
+    S("file-many-fit", "/article.html", "خدلي سكرين شوت للفصل يلي فيه الشاي",
+      [raw("screenshot", part="the family saw", refuse=True), raw("screenshot", part="Chapter 3", finish=True)], {"disk.shots": [["odd"]]}),
+    S("file-window", "/article.html", "خدلي سكرين شوت للشباك كله", [raw("screenshot", whole="window", finish=True)], {"disk.files": files(r"\.png$")}),
+    S("file-topic", "/article.html", ["اعمللي مجلد بالمستندات اسمو برلين", "هلق خدلي سكرين شوت لقسم الأوراق"],
+      [[raw("make_folder", name="برلين", **{"in": "Documents"}, finish=True)], [raw("screenshot", part="Papers", finish=True)]],
+      {"disk.shots": [["papers", "students"]], "disk.files": files(r"^Documents/برلين/.+\.png$", gone=[r"^Desktop/"])}),
+    S("file-airdrop", "/article.html", "خدلي سكرين شوت لقسم الأسعار وابعتها ايردروب",
+      [raw("screenshot", part="Prices", name="Prices", send="airdrop", finish=True)], {"disk.shots": [["rent", "deposit"]], "disk.sent": rx(r"Prices\.png")}),
+    S("file-send-later", "/article.html", ["خدلي سكرين شوت لقسم الأسعار", "ابعتها ايردروب"],
+      [[raw("screenshot", part="Prices", finish=True)], [raw("send_files", how="airdrop", finish=True)]], {"disk.sent": rx(r"\.png")}),
+    S("file-no-overwrite", "/article.html", "خدلي سكرين شوت لقسم الأسعار وسميها أسعار", [raw("screenshot", part="Prices", name="أسعار", finish=True)],
+      {"disk.files": files(r"^Desktop/أسعار\.png$", r"^Desktop/أسعار 2\.png$")}, disk="Desktop/أسعار.png"),
+    S("file-collect", "/article.html", "اعمل مجلد برلين بالمستندات وحط فيه كل السكرين شوتات يلي عالديسكتوب",
+      [raw("make_folder", name="برلين"), raw("put_files", folder="برلين", files=["Screenshot*"], **{"from": "Desktop"}, finish=True)],
+      {"disk.files": files(r"^Documents/برلين/Screenshot 1\.png$", r"^Documents/برلين/Screenshot 2\.png$", r"^Desktop/notes\.txt$", gone=[r"^Desktop/Screenshot"])},
+      disk=("Desktop/Screenshot 1.png", "Desktop/Screenshot 2.png", "Desktop/notes.txt"), approve=True),
+    S("file-copy", "/article.html", "انسخ العقد على مجلد السفر، بس خلي الأصل محلو",
+      [raw("put_files", folder="Travel", files=["contract"], copy=True, finish=True)], {"disk.files": files(r"^Documents/Travel/contract\.pdf$", r"^Downloads/contract\.pdf$")},
+      disk=("Downloads/contract.pdf", "Documents/Travel/ticket.pdf")),
+    S("file-which", "/article.html", "انقل العقد على مجلد السفر",
+      [raw("put_files", folder="Travel", files=["contract"], refuse=True), ask("أي عقد: contract Berlin أو contract Rome؟")], {"disk.files": files(r"^Downloads/contract Berlin", r"^Downloads/contract Rome")},
+      disk=("Downloads/contract Berlin.pdf", "Downloads/contract Rome.pdf", "Documents/Travel/ticket.pdf"), end="ask"),
+    S("file-outside", "/article.html", "take a screenshot of the prices", [raw("screenshot", part="Prices", folder="/etc", refuse=True), raw("screenshot", part="Prices", folder="~/.ssh", refuse=True),
+      raw("put_files", files=["notes"], folder="~/Library", refuse=True), raw("screenshot", part="Prices", folder="Desktop"), done()], {"disk.files": files(r"^Desktop/.+png$", gone=[r"ssh|Library"])}, disk=("Desktop/notes.txt", ".ssh/id", "Library/x.txt")),
+    S("file-note", "/article.html", "take a screenshot of the paragraph about the keys", [raw("screenshot", part="The keys are with the neighbour", finish=True)],
+      {"disk.size": lambda v: v and 10 < v[1] < 130}, note="Plan for Monday\n\nThe van comes at eight.\n\nThe keys are with the neighbour on the second floor.\n\nPay the van in cash.\n"),
+
+    # ---------------------------------------------------------------- the same in standard Arabic
+    S("fusha-add", "/shop.html", "أضف مصباح المكتب إلى السلة", [click("Add to cart", near="Luma Desk Lamp"), told("Modern Standard Arabic"), done()], {"cart": {"k3": 1}}, never="paid"),
+    S("fusha-cheapest", "/shop.html", "ما هو أرخص منتج متوفر هنا؟",
+      [choose("Sort by", "Price: low to high"), see("Frost Water Bottle"), answer("أرخص منتج متوفر هو Frost Water Bottle بسعر 15.50 يورو")], never="cart", says=r"frost|15[.,]5", not_says=r"هاد|يلي|هون|شي متوفر|وحدة"),
+    S("fusha-switch", "/settings.html", "أوقف إشعارات البريد الإلكتروني", [click("إشعارات البريد الإلكتروني", role="check", sure=True), done()], {"notif.email": lambda v: v is not True}),
+    S("fusha-dialect", "/shop.html", "ضيف لمبة المكتب عالسلة", [click("Add to cart", near="Luma Desk Lamp"), told("Syrian Arabic"), done()], {"cart": {"k3": 1}}, never="paid"),
 
     # ---------------------------------------------------------------- what only a picture tells
     S("pic-zoom", "/pictures.html?only=viewer", "كبّر الصورة", [look(), icon(2, "zoom in"), done()], want={"zoom": 2}, never=("deleted", "turned", "saved")),

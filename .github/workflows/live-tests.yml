@@ -21,7 +21,7 @@ jobs:
           - --engine live --shard 1/3
           - --engine live --shard 2/3
           - --engine live --shard 3/3
-          - --engine flash pic talk mail rule
+          - --engine flash pic talk mail rule file
         # spoken: only when started by hand. The listening panel needs a graphics card, so an Arm machine, and that can take an hour to come
         include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"run":"--engine live --spoken orders talk pic rule","os":"macos-15"}]' || '[]') }}
     steps:

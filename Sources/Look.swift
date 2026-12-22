@@ -157,17 +157,20 @@ enum Look {
         }
     }
 
-    /// Only this app's own windows: no other app, no desktop, and not Mousify's panel.
-    private static func shoot(_ app: NSRunningApplication, _ wish: CGRect) -> Shot? {
+    /// The same for a screenshot that the user asked for (Capture), as sharp as the display is. Without an app: everything on the screen.
+    static func grab(_ app: NSRunningApplication?, _ area: CGRect) -> (image: CGImage, area: CGRect)? { shoot(app, area).map { ($0.image, $0.area) } }
+
+    /// Only this app's own windows: no other app, no desktop, and not Mousify's panel. Without an app: all but the panel.
+    private static func shoot(_ app: NSRunningApplication?, _ wish: CGRect) -> Shot? {
         let done = DispatchSemaphore(value: 0); var shot: Shot?
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
-            guard let content, let own = content.applications.first(where: { $0.processID == app.processIdentifier }),
+        SCShareableContent.getExcludingDesktopWindows(app != nil, onScreenWindowsOnly: true) { content, error in
+            guard let content, let own = content.applications.first(where: { $0.processID == app?.processIdentifier ?? Screen.ownPID }) ?? (app == nil ? content.applications.first : nil),
                   let display = content.displays.max(by: { size($0.frame.intersection(wish)) < size($1.frame.intersection(wish)) }) else {
                 Log.d("  no picture: \(error?.localizedDescription ?? "the window is not on a screen")"); done.signal(); return
             }
             let area = wish.intersection(display.frame).integral
             guard size(area) > 0 else { done.signal(); return }
-            let filter = SCContentFilter(display: display, including: [own], exceptingWindows: []), how = SCStreamConfiguration(), k = CGFloat(filter.pointPixelScale)
+            let filter = app == nil ? SCContentFilter(display: display, excludingApplications: own.processID == Screen.ownPID ? [own] : [], exceptingWindows: []) : SCContentFilter(display: display, including: [own], exceptingWindows: []), how = SCStreamConfiguration(), k = CGFloat(filter.pointPixelScale)
             how.sourceRect = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
             how.width = Int(area.width * k); how.height = Int(area.height * k)
             how.showsCursor = false; how.backgroundColor = .white

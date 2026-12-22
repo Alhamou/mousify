@@ -73,20 +73,21 @@ class Lane(threading.Thread):
         url = address(s.url, self.lab.run + 1)
         self.lab.begin(url, s.seed)
         self.lab.model = script
-        self.ask({"goto": url})
+        self.ask({"goto": url, "disk": s.disk})
         end = time.time() + 10
         while not self.lab.ready and time.time() < end:
             time.sleep(0.03)
         records = self.ask({"say": s.say, "approve": s.approve is not False})
         for r in records:
             r["end_call"] = r["end"]
+        state = lambda: {**self.lab.snapshot()["state"], "disk": records[-1].get("disk") if records else None}
         for _ in range(8):                                      # the page's last report may still be on its way
-            wrong = judge(s, records, self.lab.snapshot()["state"], script)
+            wrong = judge(s, records, state(), script)
             if not wrong:
                 break
             time.sleep(0.15)
         return {"id": s.id, "ok": not wrong, "wrong": wrong, "steps": sum(r["steps"] for r in records), "secs": sum(r["secs"] for r in records),
-                "said": [said_in(r) for r in records], "state": self.lab.snapshot()["state"], "records": records}
+                "said": [said_in(r) for r in records], "state": state(), "records": records}
 
 
 def report(results, opt):
@@ -168,7 +169,7 @@ def main():
         sys.exit(subprocess.run(["node", os.path.join(HERE, "hear.mjs")], input=json.dumps({"words": words, "lists": lists}).encode(),
                                 env={**os.environ, "BRAIN_MODEL": opt.model, "BRAIN_VOICE": opt.voice or "/tmp/mousify-voice"}).returncode)
     todo, results = queue.Queue(), []
-    for s in [s for s in SCENARIOS if (not opt.ids or s.id in opt.ids or s.group in opt.ids) and not s.app and (not opt.scripted or s.solve is not None)] * opt.repeat:
+    for s in [s for s in SCENARIOS if (not opt.ids or s.id in opt.ids or s.group in opt.ids) and not s.app and not s.note and (not opt.scripted or s.solve is not None)] * opt.repeat:
         todo.put(s)
     lanes = [Lane(n, opt, todo, results) for n in range(min(opt.jobs, todo.qsize()))]
     for t in lanes:

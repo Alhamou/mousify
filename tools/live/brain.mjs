@@ -406,9 +406,54 @@ class World {
       case 'wait': await pause(Math.min(5, Math.max(0.3, +a.seconds || 1)) * 1000); return [{ result: `waited ${a.seconds} s` }, 1];
       case 'open_url': return this.go(String(a.url || ''));
       case 'open_app': return [{ result: `switched to ${a.name}` }, 1];
+      case 'screenshot': case 'make_folder': case 'put_files': case 'send_files': return this.file(name, a, gate);
       case 'quit_app': return gate(1) ? [{ result: `quit ${a.name}` }, 1] : [{ declined: true }, 0];
       default: return [{ error: `unknown function ${name}` }, 0];
     }
+  }
+  /// Files.swift and Capture.swift, on a disk that is only a list. Of a screenshot it notes which parts of the page are on it (data-k).
+  async file(name, a, gate) {
+    const d = this.disk ||= { files: [], dirs: ['Desktop', 'Documents', 'Downloads'], shots: [], sent: '', kept: [], topic: '' }, told = '. The user was told';
+    const where = s => {
+      s = String(s || '').replace(/^~\//, '').replace(/^(ال)?(مستندات|وثائق)/, 'Documents').replace(/^(سطح المكتب|الديسكتوب)/, 'Desktop').replace(/^(ال)?(تنزيلات|تحميلات)/, 'Downloads');
+      return !s ? d.topic || 'Desktop' : d.dirs.find(x => bare(x) === bare(s)) || d.dirs.find(x => bare(x.split('/').at(-1)) === bare(s)) || d.dirs.find(x => alike(x.split('/').at(-1), s));
+    };
+    const send = how => { d.sent = `${how}: ${d.kept.join(', ')}`; return how === 'copy' ? 'copied to the clipboard; paste with cmd+v' : "opened AirDrop with it. The user picks the receiver there, you can't"; };
+    if (name === 'make_folder') {
+      const base = where(a.in || 'Documents'); if (!base) return [{ error: `there is no folder called «${a.in}». make_folder makes one` }, 0];
+      const dir = `${base}/${a.name}`, old = d.dirs.includes(dir); if (!old) d.dirs.push(dir); d.topic = dir; return [{ result: `${old ? 'chose' : 'made'} the folder «${dir}». What is saved from now on goes there${told}` }, 0];
+    }
+    if (name === 'send_files') {
+      const names = [a.files || []].flat(); if (names.length) d.kept = d.files.filter(f => names.some(n => bare(f).includes(bare(n).replace(/\*$/, ''))));
+      return d.kept.length ? [{ result: send(a.how || 'airdrop') }, 0] : [{ error: 'there is nothing saved a moment ago: say which files' }, 0];
+    }
+    if (/^\/|\/\.|^~\/(\.|Library)/.test(a.folder || '')) return [{ error: `«${a.folder}» is outside the user's own folders` }, 0];
+    const dir = where(a.folder); if (!dir) return [{ error: `there is no folder called «${a.folder}» in Documents, on the Desktop, in Downloads or in the home folder. make_folder makes one` }, 0];
+    if (name === 'put_files') {
+      const names = [a.files || []].flat(); let found = names.length || a.since ? [] : [...d.kept];
+      for (const n of names.length ? names : a.since ? ['*'] : []) {
+        const base = n.split('/').at(-1), r = new RegExp('^' + bare(base).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*') + (n.includes('*') ? '$' : '')), hits = d.files.filter(f => (!a.from || f.startsWith(where(a.from) + '/')) && r.test(bare(f.split('/').at(-1))));
+        if (!hits.length) return [{ error: `no file fits «${n}». Newest: ${d.files.slice(0, 8).map(f => `«${f}»`).join(', ')}` }, 0];
+        if (hits.length > 1 && !n.includes('*')) return [{ error: `${hits.length} files fit «${n}»: ${hits.join(', ')}. Give the whole name, or «${n}*» if all of them are meant` }, 0];
+        found.push(...hits);
+      }
+      if (!found.length) return [{ error: 'say which files: their names, or since when' }, 0];
+      if (!gate(a.copy ? 1 : 2)) return [{ declined: true }, 0];
+      if (!a.copy) d.files = d.files.filter(f => !found.includes(f)); d.kept = found.map(f => `${dir}/${f.split('/').at(-1)}`); d.files.push(...d.kept); d.topic = dir;
+      return [{ result: `${a.copy ? 'copied' : 'moved'} ${d.kept.length} files to «${dir}»${told}` }, 0];
+    }
+    const it = a.id && this.map.items[a.id - 1], text = a.part || (it && /^(text|h)$/.test(it.role) ? it.label : ''), shot = text ? await this.page.evaluate(([part, to]) => {
+      const plain = s => (s || '').toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ');
+      const all = [...document.querySelectorAll('h1,h2,h3,h4,p,li,td,th,summary')].filter(e => e.offsetHeight), has = (e, w) => (' ' + plain(e.innerText)).includes(' ' + plain(w)), level = e => /^H\d$/.test(e.tagName) ? +e.tagName[1] : 0;
+      const exact = all.filter(e => level(e) && plain(e.innerText) === plain(part)), hits = exact.length ? exact : all.filter(e => has(e, part)); if (!hits.length) return { error: `nothing on this page begins with «${part}». Copy the heading or the first words exactly from the screen or from read_page` };
+      if (hits.length > 1) return { error: `${hits.length} parts of this page have «${part}» in them. Copy more of the one that is meant, or ask the user` };
+      const from = all.indexOf(hits[0]); let end = from; if (to) { end = all.findIndex((e, i) => i >= from && has(e, to)); if (end < 0) return { error: `after «${part}» nothing says «${to}»` }; }
+      else if (level(hits[0])) { end = all.findIndex((e, i) => i > from && level(e) && level(e) <= level(hits[0])); end = (end < 0 ? all.length : end) - 1; }
+      return { keys: all.slice(from, end + 1).map(e => e.dataset.k).filter(Boolean) };
+    }, [text, a.to || '']) : { keys: [it ? it.name : a.whole || 'window'] };
+    if (shot.error) return [shot, 0];
+    let f = `${dir}/${a.name || 'Screenshot 2026-12-22 at 20.00.00'}.png`; for (let n = 2; d.files.includes(f); n++) f = f.replace(/( \d+)?\.png$/, ` ${n}.png`); d.files.push(f); d.kept = [f]; d.shots.push(shot.keys); if (a.folder) d.topic = dir;
+    return [{ result: `saved ${text ? `«${text}»` : 'the window'} as «${f.split('/').at(-1)}» in «${dir}»${a.send ? ', ' + send(a.send) : ''}${told}` }, 0];
   }
   async go(text) {
     const t = text.trim(), web = !/\s/.test(t) && !/^(?!https?:)[a-z-]+:(?!\d)/i.test(t) && (/^https?:\/\//.test(t) || /^(localhost|127\.)/.test(t) || /\./.test(t));
@@ -576,9 +621,9 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
 
 const ARABIC = Object.fromEntries('بb پb تt ثt طt جj چj حh هh خk كk قk دd ضd ذd رr زz ظz سs صs شs غg گg فf ڤf لl مm نn وw يy'.split(' ').map(x => [x[0], x[1]]));
 const LATIN = 'kh>k gh>g sh>s ch>s th>t dh>d ph>f ck>k ce>se ci>si cy>sy ge>je gi>ji gy>jy c>k q>k x>ks p>b v>f'.split(' ').map(x => x.split('>'));
-const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اي ايه أيوه ايوه نعم لا تمام ' +
+const SMALL = new Set(('من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اي ايه أيوه ايوه نعم لا تمام هذا هذه هذان هؤلاء ذلك تلك الذي التي الذين ماذا هل اين أين متى لماذا الى إلى على في قد ثم او أو ان أن إن هو هي هنا هناك اريد أريد لي ' +
   'the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my').split(' '));
-const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة ' +
+const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت الثاني الثانية الثالث الثالثة الأول الاول الأولى الاولى الأخير الاخير الأخيرة الاخيرة السابق السابقة التالي التالية أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة ' +
   'last first second third latest newest oldest recent cheapest biggest largest smallest next previous top').split(' '));
 const DEEDS = new Set(('إلغاء الغاء حذف إزالة ازالة تعديل تغيير تحرير إضافة اضافة حفظ إرسال ارسال نسخ مشاركة طباعة فتح إغلاق اغلاق عرض تحميل تنزيل رفع بحث تأكيد حجز دفع شراء إنشاء انشاء تجديد إيقاف ايقاف تشغيل ' +
   'cancel delete remove edit change add save send copy share print open close view show hide download upload search confirm book pay buy create new rename move archive reply forward manage renew pause resume start stop').split(' '));
@@ -619,22 +664,29 @@ function rivals(chosen, others, said, twins) {
 // ---------------------------------------------------------------- the rules: Agent.swift
 
 const ARABIC_TEXT = /[\u0600-\u06ff]/, CLOSES = /^(?!skip to)(close|dismiss|reject|decline|deny|no,? thanks|not now|later|skip|only necessary|necessary only|x|×|✕|✖|icon:close|icon:x|إغلاق|اغلاق|رفض|لا،? شكرا|ليس الآن|لاحقا|لاحقاً|تخطي|schließen|ablehnen|alle ablehnen|nur notwendige|nein danke|später)( |$)/i;
-const CHANGING = new Set(['click', 'type_text', 'press_keys', 'drag', 'open_url', 'open_app', 'quit_app']);
+const CHANGING = new Set(['click', 'type_text', 'press_keys', 'drag', 'open_url', 'open_app', 'quit_app', 'screenshot', 'make_folder', 'put_files', 'send_files']);
+const FILING = new Set(['screenshot', 'make_folder', 'put_files', 'send_files']);
 function questionCue(s) {
   s = s.toLowerCase(); if (/[?؟]/.test(s)) return 'strong';
-  if (['شوف إذا', 'شوف اذا', 'شوف ازا', 'شوف إزا', 'شوفلي إذا', 'شوفلي اذا', 'شوف لي إذا', 'شوف لي اذا', 'تأكد إذا', 'تأكد اذا', 'تأكدلي', 'اتأكد إذا', 'اتأكد اذا', 'check if', 'check whether', 'tell me', 'find out', 'let me know'].some(p => s.includes(p))) return 'strong';
+  if (['شوف إذا', 'شوف اذا', 'شوف ازا', 'شوف إزا', 'شوفلي إذا', 'شوفلي اذا', 'شوف لي إذا', 'شوف لي اذا', 'تأكد إذا', 'تأكد اذا', 'تأكدلي', 'تأكد من', 'تأكد مما', 'تحقق', 'تحقّق', 'اتأكد إذا', 'اتأكد اذا', 'check if', 'check whether', 'tell me', 'find out', 'let me know'].some(p => s.includes(p))) return 'strong';
   const w = s.split(/[\s\p{P}]+/u).filter(Boolean);
-  if (w.some(x => ['هل', 'قديش', 'قدّيش', 'قلي', 'قللي', 'قوللي', 'خبرني'].includes(x))) return 'strong';
-  if (w.some(x => ['شو', 'شنو', 'كم', 'مين', 'وين', 'ليش', 'ليه', 'فهمني'].includes(x))) return 'weak';
+  if (w.some(x => ['هل', 'قديش', 'قدّيش', 'قلي', 'قللي', 'قوللي', 'خبرني', 'أخبرني', 'اخبرني', 'أخبريني'].includes(x))) return 'strong';
+  if (w.some(x => ['شو', 'شنو', 'كم', 'مين', 'وين', 'ليش', 'ليه', 'فهمني', 'ماذا', 'أين', 'اين', 'متى', 'لماذا', 'كيف', 'أي', 'اشرح'].includes(x))) return 'weak';
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
 }
 
-const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(bare(said));
+/// Speech.tongue: standard Arabic or the dialect
+const STANDARD = 'simple Modern Standard Arabic', EITHER = new Set(['ما', 'هي', 'هو', 'اذا', 'الى', 'قد', 'عندي', 'بس', 'نزل']);
+const FORMAL = new Set('هذا هذه ذلك تلك هؤلاء الذي التي الذين ماذا اين متى لماذا هل اريد اود ارغب نريد يمكنك يمكن ارجو رجاء سوف ليس ليست لدي لديك لدينا الان ايضا جميع حيث قم قومي اخبرني اغلق اوقف ابحث انشئ التقط ارسل اعرض اظهر اضف احذف انقل احفظ انتقل حدد لم لن كذلك اعطني اقرا'.split(' ').map(bare));
+const SPOKEN = new Set('شو هاد هادا هاي هدول هداك هون هنيك هلق هلا بدي بدك بدنا يلي اللي وين ليش قديش مين كيفك مو مش مانو عم رح لح كمان هيك منيح لسا لسه ضيف ضيفها حط حطها سكر سكرها طفي ورجيني وريني فرجيني شوف شوفلي دورلي ابعت ابعتلي ابعتها خد خدلي صورلي اعملي اعمللي قلي خبرني جيب جيبلي هات شيل شيلها طلع فوت تبع تبعي ازا انو معي نقيلي اختارلي زبط يلا عالسلة عال تاني تانية تالت'.split(' ').map(bare));
+const tongue = said => { if (!ARABIC_TEXT.test(said)) return ''; const w = [...new Set(bare(said).split(/\P{L}+/u))].filter(x => x && !EITHER.has(x)); return w.filter(x => FORMAL.has(x)).length > w.filter(x => SPOKEN.has(x)).length ? STANDARD : 'Syrian Arabic'; };
+
+const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|اقصد|كنت اعني|ليس(ت)? (هذا|هذه|هكذا|ذلك|تلك)|خطا|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(bare(said));
 /// Agent.names: the names in the model's own words for a request
 const COMMON = new Set('monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december arabic english syrian safari mac internet'.split(' '));
 const namesIn = intent => intent.split(/\P{L}+/u).filter(Boolean).slice(1).filter(w => w.length > 2 && /^\p{Lu}/u.test(w) && w !== w.toUpperCase() && !COMMON.has(w.toLowerCase()));
 /// Agent.misses: does it say that something can't be found?
-const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(bare(text));
+const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد)|(لم|لا) (اجد|اعثر|ارى|يظهر|تظهر)|لا (يوجد|توجد)|ليس(ت)? (موجودا|موجودة|هنا)|(^|[.?!:،] *)اين (?!تريد|تود|تحب|ترغب|احفظ|اضع|انشئ|انقل))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(bare(text));
 /// Agent.most: about a whole list; Agent.goesOn: and there is more of it
 const most = said => /(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\b/.test(bare(said));
 const GOES_ON = /(^|[" ])(Next( page| results)?|(Show|Load|See|View) more( results| products)?|More results|(الصفحة )?التالية|التالي|(عرض|شوف|إظهار|تحميل) المزيد|Nächste( Seite)?|Mehr (anzeigen|laden)) ?[›»→>]?("|$)/m;
@@ -651,13 +703,13 @@ function travels(said, url) {
 /// Agent.wish: which way the user wants a switch
 function wish(said) {
   const s = bare(said), has = (ar, en) => new RegExp(`(^|[^ء-ي])[وف]?(${ar})(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(${en})\\b`).test(s);
-  const off = has('طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري', '(turn|switch)\\b.*\\boff|disable|deactivate'), on = has('شغل|شغلي|فعل|فعلي|ضوي', '(turn|switch)\\b.*\\bon|enable|activate');
+  const off = has('طفي|اطفي|اطفئ|عطل|عطلي|وقف|وقفي|اوقف|اوقفي|سكر|سكري|اغلق|اغلقي|(ب|ل)?(ايقاف|تعطيل|اطفاء|اغلاق)', '(turn|switch)\\b.*\\boff|disable|deactivate'), on = has('شغل|شغلي|فعل|فعلي|ضوي|(ب|ل)?(تشغيل|تفعيل)', '(turn|switch)\\b.*\\bon|enable|activate');
   return off === on ? null : off ? 'off' : 'on';
 }
 /// Agent.claims: does an answer say that something was done?
 function claims(text) {
   const t = bare(text);
-  return /(^|[^ء-ي])(?<!ما )(تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
+  return /(^|[^ء-ي])(?<!ما )(تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت|انشات|اغلقت|اوقفت|ازلت|نشرت|التقطت|قمت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
     || /^(done\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\b)/.test(t);
 }
 
@@ -683,13 +735,13 @@ class Agent {
     const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say, shown: '', owed: [], turns: 0, resumed: new Set() };
     if (!this.brain) {
       this.brain = LIVE ? new Live() : new Flash(); this.sent = '';
-      const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
+      const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n') + (w.disk?.topic ? `\nTOPIC FOLDER: ${w.disk.topic} (screenshots and files go there unless the user names another place)` : '');
       if (note) if (VOICE) { await this.brain.open; this.brain.context(note); } else this.brain.text(note);
     }
     w.seen = null; const m = await w.look(); t.pages.add(m.url); t.shown = m.text + m.glance; const arabic = ARABIC_TEXT.test(say);
     const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, looked = { ...b.eyes };
     if (VOICE) await b.speak(say, m.text === this.sent ? '' : `${m.text + m.glance}\n\n${P.first}`);
-    else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\n${P.first}\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
+    else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\n${P.first}\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}${tongue(say) === STANDARD ? `, in ${STANDARD}: answer in it` : ''}): ` + say);
     this.sent = m.text; const t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
       const { calls, said } = await b.next(); t.aloud = said.trim(); if (said) t.trail.push(`(aloud) ${t.aloud}`);
@@ -706,7 +758,7 @@ class Agent {
     t.tokens = since(b.usage, before); t.eyes = since(b.eyes, looked);
     t.model = { ms: b.ms - before.ms, turns: b.turns - before.turns, again: b.again - before.again, slowest: b.slowest };
     if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
-    this.lastChanges = t.worked ? (t.did || []).filter(x => CHANGING.has(x.split(' ')[0])) : [];
+    this.lastChanges = t.worked ? (t.did || []).filter(x => CHANGING.has(x.split(' ')[0]) && !x.startsWith('screenshot')) : [];
     await pause(250); const now = await w.look();
     this.memory.push(`user said: «${t.heard || say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
     return t;
@@ -737,6 +789,7 @@ class Agent {
       }
       if (r.error && CHANGING.has(c.name) && !t.guards.slice(objections).some(g => g.startsWith('already'))) { failed = true; if (/takes no text/.test(r.error)) this.owe(c, t, true); }
       if (!r.error) this.madeUp(c, t);
+      if (!r.error && FILING.has(c.name)) t.worked = true;
       if (!r.error && s) { t.acted++; if (['open_url', 'open_app', 'quit_app'].includes(c.name)) t.worked = true; else if (CHANGING.has(c.name)) t.pending = true; }
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
@@ -785,7 +838,7 @@ class Agent {
       if (icon && (look || !still) && !/^icon/.test(icon)) await w.page.evaluate(x => (window.__learned ||= []).push(x), { x: w.last.x, y: w.last.y, name: icon.toLowerCase().slice(0, 24) }).catch(() => {});
     }
     const goal = numbers(`${t.intent} ${t.done_when}`), lost = numbers(t.request).some(n => !goal.includes(n)), missing = end.error ? [] : this.stillOwed(t);
-    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''}${lost ? ` | in the user's words: «${t.request}»` : ''}${missing.length ? ` | NOT DONE YET: ${missing.slice(0, 3).map(o => o.line).join(', ')}` : ''} | step ${t.steps}/${MAX_STEPS}${ARABIC_TEXT.test(t.request) ? ' | answer in Syrian Arabic' : ''}`;
+    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''}${lost ? ` | in the user's words: «${t.request}»` : ''}${missing.length ? ` | NOT DONE YET: ${missing.slice(0, 3).map(o => o.line).join(', ')}` : ''} | step ${t.steps}/${MAX_STEPS}${tongue(t.request) ? ' | answer in ' + tongue(t.request) : ''}`;
     t.stuck = !!end.error;
     this.brain.answer(out);
   }
@@ -795,7 +848,7 @@ class Agent {
     if (CHANGING.has(c.name) && c.name !== 'quit_app' && /unclear/i.test(t.target) && t.guards.filter(g => g.startsWith('unclear')).length < 2) return ['unclear target', "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, by name. If you now know the exact item, put it in target and call again."];
     const once = (tag, message) => { if (t.warned[tag]) return null; t.warned[tag] = true; return [tag, message]; }, front = this.notice(c, t);
     const no = front ? once('closes the tab', `Something is open on the page itself: ${front}. When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, without agreeing to anything. Only if they mean the whole tab, make the same call again.`)
-      : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in Syrian Arabic and call ${c.name} again.`) : null;
+      : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in ${tongue(t.request)} and call ${c.name} again.`) : null;
     if (no) return no;
     if (['ask', 'answer'].includes(c.name) && !t.acted && !t.calls.includes('read_page') && misses(c.args.text || '')) {
       const m = this.world.map, away = !!m.glance, shut = unopened(m);
@@ -842,7 +895,7 @@ class Agent {
   /// Agent.step, owe, madeUp, stillOwed, leftOut: calls of the model's own plan that never ran
   step(c, it, t) {
     const a = c.args, said = k => typeof a[k] === 'string' ? a[k].trim() : '', label = said('label') || it?.label || '', place = said('near') || it?.place || '';
-    const [verb, what] = { click: ['click', label], drag: ['drag', label], type_text: ['type', said('text')], press_keys: ['press', said('combo')], open_url: ['open', said('url')], open_app: ['open', said('name')], quit_app: ['quit', said('name')] }[c.name] || [];
+    const [verb, what] = { click: ['click', label], drag: ['drag', label], type_text: ['type', said('text')], press_keys: ['press', said('combo')], open_url: ['open', said('url')], open_app: ['open', said('name')], quit_app: ['quit', said('name')], screenshot: ['screenshot of', said('part') || 'the window'], make_folder: ['folder', said('name')], put_files: ['files into', said('folder')], send_files: ['send by', said('how')] }[c.name] || [];
     const into = verb === 'type' ? label : ''; return what ? { verb, what, into, place, turn: t.turns, line: `${verb === 'type' ? '' : verb + ' '}«${what.slice(0, 60)}»${into ? ` into «${into.slice(0, 60)}»` : ''}${place ? ` of «${place}»` : ''}` } : null;
   }
   owe(c, t, sure) { const s = this.step(c, this.world.map.items[c.args.id - 1], t); if (!s) return; t.owed = [...t.owed.filter(o => o.line !== s.line), s]; if (sure) t.resumed.add(t.turns); }
@@ -921,12 +974,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (job.goto) {
     await ctx?.close(); ctx = await browser.newContext({ viewport: { width: WIDE, height: HIGH } });
     await ctx.addInitScript(`window.__mousify = (${eyes})(${PICTURES}, ${GOES_ON});`); world = new World(ctx); world.watch(await ctx.newPage());
+    if (job.disk?.length) world.disk = { files: job.disk, dirs: [...new Set(['Desktop', 'Documents', 'Downloads', ...job.disk.map(f => f.split('/').slice(0, -1).join('/'))])], shots: [], sent: '', kept: [], topic: '' };
     ctx.on('page', p => world.watch(p));
     await world.page.goto(BASE + job.goto).catch(e => { reply = { error: String(e) }; });
   } else {
     const agent = new Agent(world); reply = [];
     for (const say of job.say) try { reply.push(await agent.command(say, job.approve)); } catch (e) { reply.push({ say, end: 'error', result: String(e.message || e).slice(0, 300), steps: 0, calls: [], guards: [], trail: [], secs: 0, tokens: { in: 0, cached: 0, out: 0 } }); break; }
-    agent.brain?.close();
+    agent.brain?.close(); if (reply.length && world.disk) reply.at(-1).disk = world.disk;
   }
   process.stdout.write(JSON.stringify(reply) + '\n');
 }

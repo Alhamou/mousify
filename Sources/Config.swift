@@ -21,7 +21,7 @@ enum Config {
     /// Silence (ms) after which Gemini decides you finished speaking.
     static var silenceMs: Int { Int(env["MOUSIFY_SILENCE_MS"] ?? "") ?? 850 }
     /// Stop listening after this long with no speech and no running task.
-    /// Words the speech transcript should expect (Gemini Live `customVocabulary`): app names and the Syrian verbs
+    /// Words the speech transcript should expect (Gemini Live `customVocabulary`): app names and the verbs
     /// people use with a computer. Without it short Arabic commands often come back as Spanish or Hindi gibberish.
     /// It pulls towards itself: with «سطح المكتب» in it, «صورة البيت» was heard as that. `tools/live/brain.py --hear` tells.
     /// MOUSIFY_VOCAB=0 turns it off; it is also dropped for the rest of the run if the Live setup refuses it.
@@ -32,7 +32,7 @@ enum Config {
                 "Telegram", "Notes", "Calculator", "System Settings", "Downloads", "Screenshot", "Claude", "ChatGPT",
                 "سكّر", "سكّرها", "افتح", "افتحها", "فوت", "طلاع", "ارجع", "رجّع", "كبّس", "اضغط", "دوّر", "فتّش", "نزّل",
                 "طلّع", "كبّر", "صغّر", "وريني", "فرجيني", "اعرضلي", "قلي", "شو", "قديش", "وين", "مين", "هاد", "هي", "هلق",
-                "خلص", "خلاص", "وقّف", "كمان", "التانية", "اللي بعدها", "اللي قبلها", "التنزيلات", "الإعدادات",
+                "خلص", "خلاص", "وقّف", "كمان", "لقطة شاشة", "سكرين شوت", "AirDrop", "مجلد", "المستندات", "أغلق", "احفظ", "أرسل", "التانية", "اللي بعدها", "اللي قبلها", "التنزيلات", "الإعدادات",
                 "المتصفح", "كروم", "سفاري", "فيسبوك", "يوتيوب", "واتساب", "جيميل", "موافقة", "إرسال", "حذف"]
     }
     static let idleTimeout: TimeInterval = 45

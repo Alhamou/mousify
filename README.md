@@ -9,14 +9,18 @@ A voice agent for macOS.</p>
 
 ---
 
-You say what you want ("open the latest screenshot on the Desktop", "show me only last day's emails", "what's the cheapest one here?"). Mousify reads the screen as text, lets an LLM decide, and does it with its own on-screen pointer. Your real mouse is never taken over.
+You say what you want ("take a screenshot of the prices section and AirDrop it", "show me only last day's emails", "what's the cheapest one here?"). Mousify reads the screen as text, lets an LLM decide, and does it with its own on-screen pointer. Your real mouse is never taken over.
 
-It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. You can speak English or Arabic (it is tuned for the Syrian dialect), and it answers in the language you used.
+It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. You can speak English or Arabic, and it answers the way you spoke: Modern Standard Arabic (الفصحى) gets standard Arabic, dialect gets dialect.
 
 ## Features
 
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
 - **Understands first, then acts.** Before the first step the model has to say what you want, on which item, and when it is done. When a name fits two items ("cancel Samer's order", and there are two), Mousify makes it ask instead of taking the first one. It never ends on a dialog that has just opened, and a question ends with an answer, in your language. It only says that something is done when the screen shows it, and is reminded of any step of its own plan that was skipped on the way.
+- **Screenshots of exactly what you ask for.** One paragraph, a section with its heading, a photo, the window or the whole screen. Mousify finds the part by its text, so the cut is exact and no picture is sent to a model for it. A section that is longer than the window is put together while the page scrolls.
+- **Folders for what you work on.** "Make a folder Berlin in Documents": from then on your screenshots go there, and "move all my screenshots into it" or "put what I downloaded since six o'clock there" does the rest. Nothing is ever deleted or overwritten, and only your own folders can be reached.
+- **AirDrop.** "Send it with AirDrop" opens the AirDrop window with the file in it. You tap who gets it, so nothing leaves your Mac without you. "Copy it" puts it on the clipboard instead, for a chat or a mail.
+- **Arabic, standard and dialect.** Commands work in Modern Standard Arabic and in dialect (Syrian is the one tested most), mixed with English app names as people really speak.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
 - **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. With Gemini Live a simple command costs a little less than 1 cent and one with five steps about 4 cents, because every answer of the model is billed with everything sent so far.
 - **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them a small model (`gemini-3.5-flash-lite`, about a second) looks and tells them what is where. For a place on a wide page it looks a second time, from closer up.
@@ -63,6 +67,17 @@ Open Mousify and grant two permissions:
 3. **Screen Recording:** only if you turn on pictures. macOS wants the app opened again after that.
 
 `build.sh` signs with your "Apple Development" identity if you have one, so macOS keeps the permissions across rebuilds. Without one it signs ad hoc, and you may have to grant Accessibility again after each rebuild.
+
+## What you can say
+
+| English | الفصحى | باللهجة |
+|---|---|---|
+| Take a screenshot of the prices section | التقط صورة لقسم الأسعار | خدلي سكرين شوت لقسم الأسعار |
+| Take only the paragraph about the deposit and save it in Documents | التقط صورة للفقرة التي تتحدث عن التأمين واحفظها في المستندات | صوّرلي بس الفقرة يلي عن التأمين وحطها بالمستندات |
+| Send it with AirDrop | أرسلها عبر AirDrop | ابعتها ايردروب |
+| Make a folder "Berlin" in Documents | أنشئ مجلدًا باسم برلين في المستندات | اعمللي مجلد برلين بالمستندات |
+| Move all screenshots from the Desktop into it | انقل إليه كل لقطات الشاشة من سطح المكتب | حط فيه كل السكرين شوتات يلي عالديسكتوب |
+| What's the cheapest one here? | ما هو الأرخص هنا؟ | شو أرخص شي هون؟ |
 
 ## Using it
 
@@ -114,7 +129,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 - **Screen as text.**
   - Every visible control is one line.
   - `read_page` returns the full page text, including the parts scrolled away. That is how it reads docs and emails without scrolling.
-- **Tools:** `click`, `type_text`, `drag`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_url`, `open_app`, `quit_app`, `answer`, `ask`, `done`, and `look` when pictures are on.
+- **Tools:** `click`, `type_text`, `drag`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_url`, `open_app`, `quit_app`, `screenshot`, `make_folder`, `put_files`, `send_files`, `answer`, `ask`, `done`, and `look` when pictures are on.
 - **One fresh session per command** keeps the context, and so the cost, small. A short working memory (the last few commands, what was done, where it ended) is carried over for follow-ups.
 - **`finish=true`** on an action ends the task without another model turn, so a simple command is a single round trip.
 
@@ -122,6 +137,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 
 - What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
 - With pictures on, also a cut-out of the front window whenever the model asks to look. It only ever shows the app in front, never other windows or the desktop.
+- Screenshots you ask for stay on your Mac. They go only where you send them.
 - Nothing else is sent, nothing is stored remotely, and there is no telemetry.
 - A small log is kept at `~/Library/Logs/Mousify.log`; at 512 KB it moves to `Mousify.1.log`.
 - One line per finished task (what was heard, what the model understood, its steps, how it ended, tokens) goes to `~/Library/Logs/Mousify-tasks.jsonl`, rotated at 2 MB. It stays on this Mac. `MOUSIFY_TASKLOG=0` turns it off.
@@ -137,13 +153,15 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/GPT.swift` | OpenAI Realtime client |
 | `Sources/ScreenMap.swift` | Accessibility tree → text map, page text, page-load wait |
 | `Sources/Look.swift` | the small pictures: cut-outs, the icon sheet, reading words on them, and who looks at them for Live |
+| `Sources/Capture.swift` | screenshots of a paragraph, a section, an element, the window or the screen |
+| `Sources/Files.swift` | folders, moving files, the topic folder, AirDrop and the clipboard |
 | `Sources/Actions.swift` | click, type (key codes or paste), lists, sliders, dates, drag, keys, scroll, open app |
 | `Sources/Browser.swift` | which browser websites open in |
 | `Sources/Mic.swift` | microphone that follows the default input device |
 | `Sources/Panel.swift` | the floating panel (SwiftUI) |
 | `Sources/GhostCursor.swift` | the on-screen pointer |
 | `Sources/Safety.swift` | safety modes, risk words (EN/AR/DE), secret-field guard |
-| `Sources/Names.swift` | whether what was said («سامر») fits several names on screen ("Samer …"), by sound |
+| `Sources/Names.swift` | whether what was said («سامر») fits several names on screen ("Samer …"), by sound; standard Arabic or dialect |
 | `Sources/Prompt.swift` | system prompt and tool declarations |
 | `Sources/Config.swift` | models, key lookup, log |
 | `tools/make-icon.swift` | draws `assets/icon-1024.png` |
@@ -166,14 +184,15 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_TARGET=AppName`: the app to act on.
   - `MOUSIFY_LANG=en|ar`: interface language.
   - `MOUSIFY_DEBUG=1`: verbose log.
-  - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and Syrian verbs) sent to Gemini Live.
+  - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and common verbs) sent to Gemini Live.
   - `MOUSIFY_TASKLOG=0`: don't write the per-task record.
   - `MOUSIFY_BROWSER=Safari`, `MOUSIFY_PICTURES=1|0`: override the two switches.
   - `MOUSIFY_LOG_DIR`, `MOUSIFY_API_BASE`: another place for the logs, another address for Gemini (used by the tests).
+  - `MOUSIFY_HOME`: another home folder for screenshots and folders (used by the tests).
 
 ### Live browser tests
 
-`tools/live` has a small website (shop, orders, mail, ads, travel, video, forms, …) and a list of real commands for it, many in Syrian Arabic. The pages report what happened, so a test passes only when the right thing was bought, sent, set or left alone.
+`tools/live` has a small website (shop, orders, mail, ads, travel, video, forms, …) and a list of real commands for it, many in Arabic, dialect and standard. The pages report what happened, so a test passes only when the right thing was bought, sent, set or left alone.
 
 ```bash
 python3 tools/live/risk.py                 # does it ask before what can't be taken back, and only then? 215 names of real buttons and links
