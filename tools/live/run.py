@@ -28,8 +28,8 @@ from script import Script                       # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PORT = 8765
-ENDS = {"act": {"done", "finish", "answer"}, "answer": {"answer"}, "ask": {"ask"}, "say": {"answer", "ask"}, "declined": {"declined"},
-        "any": {"done", "finish", "answer", "ask", "declined"}}
+ENDS = {"act": {"done", "finish", "answer", "turn complete"}, "answer": {"answer"}, "ask": {"ask"}, "say": {"answer", "ask"}, "declined": {"declined"},
+        "any": {"done", "finish", "answer", "turn complete", "ask", "declined"}}
 
 
 def address(url, run):
@@ -61,6 +61,8 @@ def judge(s, records, state, script=None):
         wrong.append(script.trouble)
     if len(records) < len(s.say):
         wrong.append(f"{len(records)} of {len(s.say)} commands ended")
+    if s.may_ask and records and records[-1].get("end_call") == "ask" and not any(dig(state, p) for p in [*s.want, *s.never]):
+        return wrong                                            # it did nothing and asked: careful is fine, too
     for i, (r, end) in enumerate(zip(records, s.end)):
         got = r.get("end_call") or r.get("end") or "nothing"
         if got not in ENDS[end] and not (script and script.trouble):

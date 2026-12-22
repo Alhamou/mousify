@@ -17,7 +17,7 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
 
-function eyes() {
+function eyes(pictures) {
   const PASSIVE = new Set(['text', 'img', 'h', 'row', 'cell', 'busy']), FIELD = new Set(['input', 'textarea', 'combo', 'select', 'slider', 'date', 'password']);
   const LEAF = new Set(['btn', 'menu', 'check', 'radio', 'tab', 'mitem', 'select', 'slider', 'input', 'date', 'password']);
   const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text', progressbar: 'busy' };
@@ -150,6 +150,12 @@ function eyes() {
     close.sort((a, b) => far(a) - far(b) || Math.abs(a - homes[0]) - Math.abs(b - homes[0]));
     return close.length ? m.items[close[0]] : null;
   };
+  /// Agent.resolve: several icons or photos without a name, and no telling which
+  const nameless = (it, near) => {
+    const same = now.items.filter(o => o.role === it.role && o.label === it.label);
+    if (it.label !== 'icon' && !it.label.startsWith('photo ') || same.length < 2 || near && same.filter(o => low(o.place).includes(low(near))).length === 1) return null;
+    return `${same.length} ${it.label === 'icon' ? 'icons' : 'pictures'} here have no name: ${pictures ? 'look first, then ' : ''}call it by the id of the one you mean`;
+  };
   const brief = it => ({ role: it.role, label: it.label, value: it.value, place: it.place || '', name: it.name, x: it.x, y: it.y, w: it.r.width, h: it.r.height, uid: it.uid });
 
   return {
@@ -167,11 +173,12 @@ function eyes() {
       const anywhere = () => ['above', 'below'].map(s => pick(collect(s), label, near)).find(Boolean);
       if (near) {
         if (fits && (!byId.place || low(byId.place).includes(low(near)))) return this.take(byId);
-        const it = pick(now, label, near) || anywhere(); return it ? this.take(it) : { error: `no «${w}» next to «${near}» on this page` };
+        const here = pick(now, label, near), why = here && nameless(here, near); if (why) return { error: why };
+        const it = here || anywhere(); return it ? this.take(it) : { error: `no «${w}» next to «${near}» on this page` };
       }
       if (fits) return this.take(byId);
       const it = pick(now, label);
-      if (it) { const same = now.items.filter(o => o.role === it.role && o.label === it.label), twins = same.filter(o => o.place); if (it.label === 'icon' && same.length > 1) return { error: `${same.length} icons here have no name: call it by the id of the one you mean` }; return twins.length > 1 ? { error: `${twins.length} elements are called «${it.label}»: say which one with near, e.g. near="${twins[0].place}"` } : this.take(it); }
+      if (it) { const twins = now.items.filter(o => o.role === it.role && o.label === it.label && o.place), why = nameless(it); if (why) return { error: why }; return twins.length > 1 ? { error: `${twins.length} elements are called «${it.label}»: say which one with near, e.g. near="${twins[0].place}"` } : this.take(it); }
       const off = anywhere(); if (off) return this.take(off);
       const words = w.split(' ').filter(x => x.length > 2), close = now.items.filter(o => !PASSIVE.has(o.role) && words.some(x => low(o.label).includes(x))).slice(0, 4).map(o => o.name);
       return { error: `nothing is called «${w}» on this page` + (close.length ? '. Close to it: ' + close.join(', ') : '') };
@@ -328,6 +335,7 @@ class World {
           const fields = this.map.items.filter(i => /^(input|textarea|combo)$/.test(i.role) && !i.name.includes('[disabled]')), takes = await js(() => { const e = document.activeElement; return !!e && (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(e.tagName) || e.isContentEditable); });
           if (!takes && fields.length > 1) return [{ error: 'no field has the focus, so the text would go nowhere. Say which one with label: ' + fields.slice(0, 5).map(i => `«${i.label}»`).join(', ') }, 0];
           if (!takes && fields.length) a = { ...a, label: fields[0].label };
+          else if (a.replace && /^(input|textarea|combo)$/.test(this.map.items[this.map.focus - 1]?.role)) a = { ...a, id: this.map.focus };
         }
         if (a.id || a.label) {
           const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
@@ -557,6 +565,12 @@ function questionCue(s) {
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
 }
 
+/// Agent.wish: which way the user wants a switch
+function wish(said) {
+  const s = said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'), has = (ar, en) => new RegExp(`(^|[^ء-ي])[وف]?(${ar})(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(${en})\\b`).test(s);
+  const off = has('طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري', '(turn|switch)\\b.*\\boff|disable|deactivate'), on = has('شغل|شغلي|فعل|فعلي|ضوي', '(turn|switch)\\b.*\\bon|enable|activate');
+  return off === on ? null : off ? 'off' : 'on';
+}
 /// Agent.claims: does an answer say that something was done?
 function claims(text) {
   const t = text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');
@@ -580,7 +594,7 @@ class Agent {
   constructor(world) { this.world = world; }
 
   async command(say, approve) {
-    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, warned: {}, stuck: false, request: say };
+    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say };
     if (!this.brain) {
       this.brain = LIVE ? new Live() : new Flash(); this.sent = '';
       const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
@@ -596,7 +610,7 @@ class Agent {
       if (VOICE) { t.request = t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
       if (!calls.length) {
         if ((!t.steps || t.stuck) && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
-        if (t.aloud) { t.end = /[?؟]$/.test(t.aloud) ? 'ask' : 'answer'; t.result = `you ${t.end}ed: ${t.aloud}`; t.guards.push('talked'); } else t.end = 'nothing';      // the app shows what was said
+        if (t.aloud) { t.end = /[?؟]$/.test(t.aloud) ? 'ask' : 'answer'; t.result = `you ${t.end}ed: ${t.aloud}`; t.guards.push('talked'); } else t.end = t.acted ? 'turn complete' : 'nothing';      // the app shows what was said
         break;
       }
       if (idle++ > 40) { t.end = 'limit'; break; }
@@ -632,7 +646,7 @@ class Agent {
         const { at, ...told } = await this.brain.see(r, a.question || t.target, !w.seen.area), there = at && w.at(at, w.seen.area); r = told;
         if (there) r.element = `${w.map.items.indexOf(there) + 1} ${there.name}`; else if (at) r.point = `x=${at.x} y=${at.y}`;
       }
-      if (!r.error && s) t.acted++;
+      if (!r.error && s) { t.acted++; if (['open_url', 'open_app', 'quit_app'].includes(c.name)) t.worked = true; else if (CHANGING.has(c.name)) t.pending = true; }
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
       if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
@@ -654,6 +668,7 @@ class Agent {
     if (settle) {
       const old = w.map, m = await this.settled(settle, old, settle > 1 || !!w.last), clicked = last.name === 'click', still = clicked ? m.gist === old.gist : m.text === this.sent;
       const look = still ? await w.newLook() : null, icon = w.last?.label === 'icon' && w.seen && !w.seen.area && last.args.label;
+      if (t.pending && (!still || look)) { t.worked = true; t.pending = false; }
       if (look) {
         end.look = 'it looks different now: see the picture'; if (!LIVE) { end.picture = look.jpeg; w.seen = look; }
         else end.look = 'it looks different now: ' + (await this.brain.see(await w.pair(w.before, look, w.last), 'What changed?', true)).seen;
@@ -685,7 +700,7 @@ class Agent {
     const no = front ? once('closes the tab', `Something is open on the page itself: ${front}. When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, without agreeing to anything. Only if they mean the whole tab, make the same call again.`)
       : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in Syrian Arabic and call ${c.name} again.`) : null;
     if (no) return no;
-    if (c.name === 'answer' && !t.acted && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', "You say that you did it, but in this request you have not clicked, typed or opened anything yet. Do it now, or say plainly that it isn't done."); if (none) return none; }
+    if (c.name === 'answer' && !t.worked && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', 'You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn\'t done.'); if (none) return none; }
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }
@@ -700,6 +715,11 @@ class Agent {
   }
   /// What else on the page fits the user's words as well as the item the model picked.
   several(it, t) {
+    const way = it.role === 'check' && wish(t.request);
+    if (way && it.name.includes(`[${way}]`) && !t.warned[it.name + it.place] && !/mute|silen|disturb|block|hide|airplane|agree|accept|confirm|understand|select|كتم|صامت|[إا]زعاج|حظر|[إا]خفاء|طيران|موافق|[أا]وافق|[أا]فهم|ت[أا]كيد|اختيار|تحديد/i.test(it.label)) {
+      t.warned[it.name + it.place] = true; t.guards.push(`already ${way}`);
+      return { error: `«${it.label}» is ${way} already: a click would turn it ${way === 'on' ? 'off' : 'on'}. Leave it and go on with the rest; if nothing is left to do, say that it was ${way} already. Only if a click really does what the user wants, make the same call again.` };
+    }
     const m = this.world.map, name = i => i.place ? `${i.label} · ${i.place}` : i.label, plain = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const away = [...m.glance.matchAll(new RegExp(it.place ? `${it.role} "${plain(it.label)}"[^,]*? in "([^"]+)"` : `${it.role} "([^"]+)"`, 'g'))].map(x => it.place ? `${it.label} · ${x[1]}` : x[1]);
     const same = rivals(name(it), m.items.filter(i => i.role === it.role && (it.place ? i.label === it.label : !i.place)).map(name).concat(away), t.request, !!it.place);
@@ -735,7 +755,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const job = JSON.parse(line); let reply = { ok: true };
   if (job.goto) {
     await ctx?.close(); ctx = await browser.newContext({ viewport: { width: 1280, height: 660 } });
-    await ctx.addInitScript(`window.__mousify = (${eyes})();`); world = new World(ctx); world.watch(await ctx.newPage());
+    await ctx.addInitScript(`window.__mousify = (${eyes})(${PICTURES});`); world = new World(ctx); world.watch(await ctx.newPage());
     ctx.on('page', p => world.watch(p));
     await world.page.goto(BASE + job.goto).catch(e => { reply = { error: String(e) }; });
   } else {

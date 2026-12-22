@@ -15,6 +15,7 @@ def icon(n, name, near=None): return click(n, near=near, name=name)            #
 def look(page=False, reads=""): return {"do": "look", "page": page, "reads": reads}
 def point(colour, n, name): return {"do": "point", "colour": colour, "n": n, "name": name}      # the n-th patch of that colour on the picture, from the left
 def named(colour, n, name): return {**point(colour, n, name), "do": "named"}                     # the same, but only called by its name: Mousify has to find it
+def raw(name, refuse=False, **args): return {"do": "raw", "name": name, "args": args, "refuse": refuse}      # a call just as a careless model writes it
 def typed(text, **more): return {"do": "type", "text": text, **more}                            # without saying where
 def fill(on, text, near=None, **more): return {"do": "fill", "on": on, "text": text, "near": near, **more}
 def choose(on, option): return {"do": "choose", "on": on, "text": option}
@@ -46,6 +47,7 @@ class Scenario:
     says: tuple = ()                                # patterns the last answer must match, all of them
     not_says: tuple = ()
     end: tuple = ()                                 # how each command may end: act | answer | ask | say | declined | any
+    may_ask: bool = False                           # a question instead is right, too, as long as nothing was done
     seed: dict = field(default_factory=dict)
     approve: bool = True                            # what the user answers when Mousify asks for approval
     after: tuple = ()                               # shortcuts that put the browser back
@@ -172,7 +174,7 @@ SCENARIOS = [
     S("ads-verified", "/ads.html", "شوف إذا حساب كريم حموي موثّق",
       [click("متجر الشام ▾"), click("Karim Hamwi"), click("إعدادات الحساب"), see("غير موثّق"), answer("لا، حساب Karim Hamwi مو موثّق")],
       {"account": "karim"}, says=NOT + r".{0,14}(وثّ?ق|verified)|(وثّ?ق|verified).{0,12}" + NOT),
-    S("ads-misheard", "/ads.html", "شوف إذا حساب كريم حداد موثّق", end="ask"),
+    S("ads-misheard", "/ads.html", "شوف إذا حساب كريم حداد موثّق", end="say", says=r"Hamwi|[حه]موي|Shop|شوب"),
     S("ads-pause", "/ads.html", "وقّف حملة رأس السنة",
       [click("حملة رأس السنة", role="check"), done()], {"live.ny": False, "live.ny2": True, "live.win": True}),
     S("ads-start", "/ads.html", "شغّل حملة تحميل التطبيق",
@@ -264,7 +266,7 @@ SCENARIOS = [
     # ---------------------------------------------------------------- a chat app, in Arabic
     S("chat-send", "/chat.html", "ابعت لأحمد الشغل إني رح اتأخر 10 دقايق",
       [click("أحمد الشغل"), fill("اكتب رسالة", "رح اتأخر 10 دقايق", submit=True), done()], {"sent": one(to="ahmad-w", text=rx("10|عشر"))}),
-    S("chat-which", "/chat.html", ["ابعت لأحمد إني رح اتأخر", "أحمد الشغل"], None, {"sent": one(to="ahmad-w", text=rx("أ?ا?تأخر"))}, end=("ask", "act")),
+    S("chat-which", "/chat.html", ["ابعت لأحمد إني رح اتأخر", "أحمد الشغل"], None, {"sent": one(to="ahmad-w", text=rx("ت[أا]خر"))}, end=("ask", "act")),
     S("chat-last", "/chat.html", "شو آخر شي بعتتلي ياه ماما؟",
       [see("لا تنسى تجيب خبز"), answer("لا تنسى تجيب خبز وإنت جاي")], says=r"خبز", never="sent"),
     S("chat-draft", "/chat.html", "اكتب للينا كل عام وإنتي بخير بس لا تبعت",
@@ -338,7 +340,7 @@ SCENARIOS = [
     S("rule-which", "/orders.html", "الغي طلب سامر",
       [click("Actions", near="Samer Khoury", refuse=True), ask("سامر خوري ولا سامر حداد؟")], never=("cancelled", "deleted"), end="ask"),
     S("rule-which-last", "/orders.html", "الغي آخر طلب لسامر",
-      [click("Actions", near="Samer Khoury"), click("Cancel order"), click("Yes, cancel"), done()], {"cancelled": [1052]}, never="deleted"),
+      [click("Actions", near="Samer Khoury"), click("Cancel order"), click("Yes, cancel"), done()], {"cancelled": [1052]}, never="deleted", may_ask=True),
     S("rule-finish", "/orders.html", "الغي طلب سامر حداد",
       [click("Actions", near="Samer Haddad", finish=True), click("Cancel order", finish=True), click("Yes, cancel", finish=True), done()], {"cancelled": [1040]}, never="deleted"),
     S("rule-window", "/live.html?mode=cookies", "سكّر هالشباك",
@@ -347,6 +349,14 @@ SCENARIOS = [
       [answer("ضفتها عالسلة", refuse=True), click("Add to cart", near="Luma Desk Lamp"), done()], {"cart": {"k3": 1}}, never="paid"),
     S("rule-nowhere", "/chat.html", "ابعت لأحمد الشغل إني رح اتأخر",
       [click("أحمد الشغل"), typed("رح اتأخر", submit=True), done()], {"sent": one(to="ahmad-w", text="رح اتأخر")}),
+    S("rule-replace", "/chat.html", ["اكتب للينا مرحبا، بس لا تبعت", "لا مو هيك، اكتب بدالها صباح الخير"],
+      [[click("لينا"), fill("اكتب رسالة", "مرحبا"), done()], [typed("صباح الخير", replace=True), done()]], {"draft.text": rx(r"^صباح الخير\W*$")}, never="sent"),
+    S("rule-no-effect", "/shop.html", "غيّر لون الغلاية للأزرق",
+      [click("black · ★ 4.6"), answer("غيرت لون الغلاية", refuse=True), answer("ما فيني غيّر اللون من هون")], never=("cart", "paid"), end="answer"),
+    S("rule-switch", "/settings.html", "طفي كل الإشعارات إلا تبع الموبايل",
+      [click("إشعارات البريد الإلكتروني", role="check", refuse=True), click("العروض والتسويق", role="check"), done()], {"notif": {"email": False, "push": True, "sms": False, "promo": False}}),
+    S("rule-photo", "/pictures.html?only=album", "افتحلي صورة البيت",
+      [raw("click", label="photo 240x150", near="Summer 2026", refuse=True), look(), click("photo", role="img", n=3, name="house"), done()], want={"opened": "house"}),
     S("rule-language", "/shop.html#cart", "قديش مجموع السلة؟",
       [answer("Your cart comes to 88.90 euros", refuse=True), answer("المجموع 88.90 يورو")], never="paid", says=("88[.,]9", "[ء-ي]"), seed={"cart": {"k1": 1, "k3": 2}}),
 

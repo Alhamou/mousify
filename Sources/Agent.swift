@@ -89,6 +89,8 @@ final class Agent {
     private var request = ""                   // work: the user's words
     private var away = ""                      // work: what is scrolled away, as the model was told
     private var acted = 0                      // work: actions of the running task that worked
+    private var pending = false                // work: one of them has not shown any effect so far
+    private var worked = false                 // work: at least one of them has
     private var warned: Set<String> = []       // work: objections that are made only once per task
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
 
@@ -405,7 +407,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
-        request = ""; acted = 0; warned = []; stuck = false
+        request = ""; acted = 0; pending = false; worked = false; warned = []; stuck = false
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -579,7 +581,10 @@ final class Agent {
             var result = firstResult
             settle = max(settle, s)
             if result["error"] == nil, let line = describe(c) { trace.append(line) }
-            if result["error"] == nil, s != .none { acted += 1 }
+            if result["error"] == nil, s != .none {
+                acted += 1
+                if ["open_url", "open_app", "quit_app"].contains(c.name) { worked = true } else if Agent.changing.contains(c.name) { pending = true }      // the first three say themselves whether it went well
+            }
             if ["answer", "ask", "done"].contains(c.name) || userDeclined {
                 terminal = true; endCall = userDeclined ? "declined" : lastResult.hasPrefix("you answered") ? "answer" : c.name
                 if c.name == "ask" {
@@ -619,6 +624,7 @@ final class Agent {
             pressedInVain = nil
             let still = atPress.map { p in m?.gist(whole: p.whole) == p.gist } ?? (m?.hash == lastSentHash)      // nothing in the text says that it had an effect
             let look = still ? newLook() : nil, icon = lastItem?.label == "icon" ? lastItem : nil
+            if pending, !still || look != nil { worked = true; pending = false }
             var name = seen?.isSheet == true ? atPress?.called ?? "" : ""                                       // what the model saw in that icon
             if let look {
                 r["look"] = "it looks different now"
@@ -721,8 +727,9 @@ final class Agent {
            text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
             return ("wrong language", "The user speaks Arabic. Write it in Syrian Arabic and call \(c.name) again.")
         }
-        if c.name == "answer", acted == 0, cue == .none, Agent.claims(c.args["text"] as? String ?? ""), warned.insert("nothing was done").inserted {
-            return ("nothing was done", "You say that you did it, but in this request you have not clicked, typed or opened anything yet. Do it now, or say plainly that it isn't done.")
+        if c.name == "answer", !worked, cue == .none, Agent.claims(c.args["text"] as? String ?? ""), warned.insert("nothing was done").inserted {
+            return ("nothing was done", "You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. " +
+                    "Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn't done.")
         }
         if c.name == "done", isQuestion, steps > 1, refusals < 2 {     // done as the only call = chatter / "not for me"
             refusals += 1
@@ -740,6 +747,17 @@ final class Agent {
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
     }
+
+    /// «طفي …», "turn … off": which way the user wants a switch. nil when that isn't said, or both are.
+    static func wish(_ said: String) -> String? {
+        let s = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        func has(_ arabic: String, _ english: String) -> Bool { s.range(of: "(^|[^ء-ي])[وف]?(\(arabic))(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(\(english))\\b", options: .regularExpression) != nil }
+        let off = has("طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري", "(turn|switch)\\b.*\\boff|disable|deactivate"), on = has("شغل|شغلي|فعل|فعلي|ضوي", "(turn|switch)\\b.*\\bon|enable|activate")
+        return off == on ? nil : off ? "off" : "on"
+    }
+
+    /// Switches where on and off are not what the user's «شغل» and «طفي» are about: a "Mute" works the other way round, and an "I agree" is only a step.
+    static let otherWay = "mute|silen|disturb|block|hide|airplane|agree|accept|confirm|understand|select|كتم|صامت|[إا]زعاج|حظر|[إا]خفاء|طيران|موافق|[أا]وافق|[أا]فهم|ت[أا]كيد|اختيار|تحديد"
 
     /// «سكّر هالشباك» means the notice on the page, not the tab behind it. What is open there, when the call would close the tab.
     private func notice(before c: LiveSession.Call) -> String? {
@@ -966,6 +984,13 @@ final class Agent {
             }
             let (found, why) = resolve(a, in: m)
             guard let found else { return (["error": why], .none) }
+            // «طفي الإشعارات», and this one is off: a click would turn it on. (On a "Mute" or an "I agree" the words say nothing about it.)
+            if found.role == "check", let wish = Agent.wish(request), found.marks.contains(wish), found.label.range(of: Agent.otherWay, options: [.regularExpression, .caseInsensitive]) == nil,
+               warned.insert("\(found.name)\(found.place)").inserted {
+                guards.append("already \(wish)"); Log.d("  ⛔ \(found.name) is \(wish) already")
+                return (["error": "«\(found.label)» is \(wish) already: a click would turn it \(wish == "on" ? "off" : "on"). Leave it and go on with the rest; if nothing is left to do, say that it was \(wish) already. " +
+                    "Only if a click really does what the user wants, make the same call again."], .none)
+            }
             let same = rivals(of: found, in: m)
             if !same.isEmpty, warned.insert("several fit").inserted {
                 guards.append("several fit"); Log.d("  ⛔ several fit: \(found.name), \(same)")
@@ -1006,6 +1031,7 @@ final class Agent {
                 it = fields.first
             }
             let field = it ?? map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }
+            if it == nil, a["replace"] as? Bool == true, let field, Screen.typed.contains(field.role) { it = field }        // to replace a text it must be known whose
             if field?.role == "password" || Safety.looksSecret(field?.label ?? "") { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
             let risk = Safety.risk(typing: text, into: field?.label ?? "", submit: submit)
             if let app = map?.app ?? Screen.targetApp(),
@@ -1188,15 +1214,22 @@ final class Agent {
         if want.isEmpty { return (byId, "no element \(id ?? 0) on the current screen") }
         // copied with or without its value and marks, or one without a name, described in the model's own words
         let fits = byId.map { $0.label.isEmpty || $0.label == "icon" || seen != nil && $0.label.hasPrefix("photo ") || low($0.label).contains(want) || want.contains(low($0.label)) } ?? false
+        /// Several icons or photos without a name, and no telling which: a click would be a guess.
+        func nameless(_ it: Item) -> String? {
+            let same = m.items.filter { $0.role == it.role && $0.label == it.label }
+            guard it.label == "icon" || it.label.hasPrefix("photo "), same.count > 1, near.map({ n in same.filter { low($0.place).contains(low(n)) }.count != 1 }) ?? true else { return nil }
+            return "\(same.count) \(it.label == "icon" ? "icons" : "pictures") here have no name: \(Look.on ? "look first, then " : "")call it by the id of the one you mean"
+        }
         if let near, !near.isEmpty {
             if fits, let it = byId, it.place.isEmpty || low(it.place).contains(low(near)) { return (it, "") }
-            if let it = m.tree.pick(want, near: near) ?? Screen.find(m.app, want, near: near) { return (it, "") }
+            if let it = m.tree.pick(want, near: near) { return nameless(it).map { (nil, $0) } ?? (it, "") }
+            if let it = Screen.find(m.app, want, near: near) { return (it, "") }
             return (nil, "no «\(want)» next to «\(near)» on this page")
         }
         if fits { return (byId, "") }
         if let it = m.tree.pick(want) {
-            let same = m.items.filter { $0.role == it.role && $0.label == it.label }, twins = same.filter { !$0.place.isEmpty }
-            if it.label == "icon", same.count > 1 { return (nil, "\(same.count) icons here have no name: call it by the id of the one you mean") }
+            if let why = nameless(it) { return (nil, why) }
+            let twins = m.items.filter { $0.role == it.role && $0.label == it.label && !$0.place.isEmpty }
             if twins.count > 1 { return (nil, "\(twins.count) elements are called «\(it.label)»: say which one with near, e.g. near=\"\(twins[0].place)\"") }
             if let id { Log.d("  🔧 id \(id) → \(it.id) (label «\(want)»)") }
             return (it, "")
