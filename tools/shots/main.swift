@@ -62,6 +62,7 @@ for lang in Lang.allCases {
     for (name, set) in states {
         let m = fresh()
         let w = window(Desk(m: m), NSSize(width: 560, height: 320), dark: true)
+        print(lang.rawValue, name); fflush(stdout)
         wait(0.1); set(m); wait(0.9)
         save(w, "widget-\(lang.rawValue)-\(name)"); w.orderOut(nil)
     }

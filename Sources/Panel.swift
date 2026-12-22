@@ -136,32 +136,49 @@ enum HotKey: String, CaseIterable {
 
 private let ink = Color(red: 0.055, green: 0.058, blue: 0.066)
 
-/// Blurs what is behind the panel. With "Reduce transparency" on, macOS makes it solid by itself.
-private struct Glass: NSViewRepresentable {
-    var radius: CGFloat
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = .hudWindow; v.blendingMode = .behindWindow; v.state = .active
-        return v
+/// The dark, slightly see-through surface of the capsule and the cards: blur, tint, edge and shadow, all plain layers.
+/// With "Reduce transparency" on, macOS makes the blur solid by itself.
+private final class BackdropView: NSView {
+    private let shade = CALayer(), tint = CALayer(), blur = NSVisualEffectView(), front = NSView()
+    var radius: CGFloat = 0 {
+        didSet {
+            guard radius != oldValue else { return }
+            let r = radius
+            let mask = NSImage(size: NSSize(width: 2 * r + 1, height: 2 * r + 1), flipped: false) { NSColor.black.setFill(); NSBezierPath(roundedRect: $0, xRadius: r, yRadius: r).fill(); return true }
+            mask.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r); mask.resizingMode = .stretch
+            blur.maskImage = mask; tint.cornerRadius = r; needsLayout = true
+        }
     }
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        let r = radius
-        let mask = NSImage(size: NSSize(width: 2 * r + 1, height: 2 * r + 1), flipped: false) { NSColor.black.setFill(); NSBezierPath(roundedRect: $0, xRadius: r, yRadius: r).fill(); return true }
-        mask.capInsets = NSEdgeInsets(top: r, left: r, bottom: r, right: r); mask.resizingMode = .stretch
-        v.maskImage = mask
+    var edge = NSColor.white { didSet { tint.borderColor = edge.cgColor } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true; front.wantsLayer = true
+        shade.shadowColor = NSColor.black.cgColor; shade.shadowOpacity = 0.32; shade.shadowRadius = 10; shade.shadowOffset = CGSize(width: 0, height: -5)
+        layer?.addSublayer(shade)
+        blur.material = .hudWindow; blur.blendingMode = .behindWindow; blur.state = .active
+        tint.backgroundColor = NSColor(srgbRed: 0.055, green: 0.058, blue: 0.066, alpha: 0.80).cgColor; tint.borderWidth = 1
+        addSubview(blur); addSubview(front); front.layer?.addSublayer(tint)
     }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }               // clicks and drags belong to SwiftUI
+    override func layout() {
+        super.layout()
+        blur.frame = bounds; front.frame = bounds
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        tint.frame = bounds; shade.frame = bounds
+        shade.shadowPath = bounds.width > 2 * radius && bounds.height >= 2 * radius ? CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil) : nil
+        CATransaction.commit()
+    }
+}
+private struct Backdrop: NSViewRepresentable {
+    var radius: CGFloat, edge: NSColor
+    func makeNSView(context: Context) -> BackdropView { let v = BackdropView(); v.radius = radius; v.edge = edge; return v }
+    func updateNSView(_ v: BackdropView, context: Context) { v.radius = radius; v.edge = edge }
 }
 
 private extension View {
-    func surface(_ radius: CGFloat, edge: Color = .white.opacity(0.14)) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
-        return background {
-            ZStack { Glass(radius: radius); shape.fill(ink.opacity(0.80)) }
-                .compositingGroup()
-                .shadow(color: .black.opacity(0.30), radius: 11, y: 5)
-        }
-        .overlay(shape.strokeBorder(edge, lineWidth: 1))
-    }
+    func surface(_ radius: CGFloat, edge: NSColor = NSColor(white: 1, alpha: 0.14)) -> some View { background(Backdrop(radius: radius, edge: edge)) }
     func direction(of text: String) -> some View { environment(\.layoutDirection, UIModel.isArabic(text) ? .rightToLeft : .leftToRight) }
 }
 
@@ -256,7 +273,7 @@ struct PanelView: View {
             }
         }
         .padding(.leading, 13).padding(.trailing, 7).frame(height: Self.pillHeight)
-        .surface(Self.pillHeight / 2, edge: m.stage == .approval ? Color(nsColor: Stage.approval.tint).opacity(0.6) : .white.opacity(0.14))
+        .surface(Self.pillHeight / 2, edge: m.stage == .approval ? Stage.approval.tint.withAlphaComponent(0.6) : NSColor(white: 1, alpha: 0.14))
     }
     private var micHelp: String { (m.micOn ? L("Stop listening", "أوقف الاستماع") : L("Start listening", "ابدأ الاستماع")) + "  \(m.hotkey.sign)" }
 
@@ -414,7 +431,7 @@ struct PanelView: View {
         }
         .frame(width: cardWidth - 40, alignment: .leading)
         .padding(20)
-        .surface(22, edge: Color(nsColor: Stage.approval.tint).opacity(0.6))
+        .surface(22, edge: Stage.approval.tint.withAlphaComponent(0.6))
     }
 }
 

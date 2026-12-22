@@ -4,7 +4,8 @@ permissions: {contents: read}
 concurrency: {group: shots-tmp, cancel-in-progress: true}
 jobs:
   shots:
-    runs-on: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-15]}}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
