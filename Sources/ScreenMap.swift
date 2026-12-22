@@ -393,6 +393,16 @@ final class Walker {
         return items[spans[box]].filter { $0.role == "h" || $0.role == "text" }.map(\.label).joined(separator: " ")
     }
 
+    /// What is called `near` or stands in a row or card of that name. Where something has just this name, it is meant: with an
+    /// Orbit Mouse on the page, «Orbit Mouse» isn't the Orbit Mouse Pro.
+    func homes(_ near: String) -> [Int] {
+        func low(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        func letters(_ s: String) -> String { s.lowercased().filter(\.isLetter) }
+        let fits = items.indices.filter { low(items[$0].label).contains(low(near)) || low(items[$0].place).contains(low(near)) }, name = letters(near)
+        let exact = name.isEmpty ? [] : fits.filter { letters(items[$0].label) == name || letters(items[$0].place) == name }
+        return exact.isEmpty ? fits : exact
+    }
+
     /// The item called `label`; with `near`, the one in the same row or card as that text (or right beside it).
     func pick(_ label: String, near: String? = nil) -> Item? {
         func low(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
@@ -404,7 +414,7 @@ final class Walker {
         let ranked = items.indices.compactMap { i in rank(items[i]).map { (i, $0) } }
         guard let best = ranked.map(\.1).min() else { return nil }
         guard let near, !near.isEmpty else { return items[ranked.first { $0.1 == best }!.0] }
-        let homes = items.indices.filter { low(items[$0].label).contains(low(near)) || low(items[$0].place).contains(low(near)) }
+        let homes = self.homes(near)
         guard !homes.isEmpty else { return nil }
         // the smallest box that holds both of them wins: a row before the table, a card before the page
         func distance(_ i: Int) -> Int {

@@ -72,7 +72,7 @@ class Script:
             name, args = "done", {}
         if fresh:
             last = self.s.solve[min(number, len(self.s.solve) - 1)][-1]["do"]
-            args = {**args, "intent": self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done", "heard": self.s.say[number]}
+            args = {**args, "intent": self.s.intent or self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done", "heard": self.s.say[number]}
         self.requests.append({"scenario": self.s.id, "contents": body["contents"], "expect": {"name": name, "args": args}})
         size = len(json.dumps(body, ensure_ascii=False))
         return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}", "name": name, "args": args}}]}}],

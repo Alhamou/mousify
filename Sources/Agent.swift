@@ -92,6 +92,7 @@ final class Agent {
     private var pending = false                // work: one of them has not shown any effect so far
     private var worked = false                 // work: at least one of them has
     private var warned: Set<String> = []       // work: objections that are made only once per task
+    private var shown = ""                     // work: everything the model got to read for this request
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
     private var lastChanges: (did: [String], at: Date) = ([], .distantPast)      // work: what the request before this one changed
 
@@ -409,7 +410,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
-        request = ""; acted = 0; pending = false; worked = false; warned = []; stuck = false
+        request = ""; acted = 0; pending = false; worked = false; warned = []; stuck = false; shown = (map?.text ?? "") + away
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -520,7 +521,7 @@ final class Agent {
     }
 
     /// The screen as the model gets it: what is visible, and the names of what is scrolled away.
-    private func told(_ m: ScreenMap) -> String { away = Screen.glance(m); return m.text + away }
+    private func told(_ m: ScreenMap) -> String { away = Screen.glance(m); shown += m.text + away; return m.text + away }
 
     @discardableResult
     private func refreshMap(send: Bool) -> ScreenMap? {
@@ -583,6 +584,7 @@ final class Agent {
             let (firstResult, s) = perform(c)
             var result = firstResult
             settle = max(settle, s)
+            for k in ["page", "seen", "words"] { if let t = result[k] as? String { shown += "\n" + t } }
             if result["error"] == nil, let line = describe(c) { trace.append(line) }
             if result["error"] == nil, s != .none {
                 acted += 1
@@ -761,6 +763,14 @@ final class Agent {
             return ("nothing was done", "You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. " +
                     "Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn't done.")
         }
+        if c.name == "answer", isQuestion, acted > 0 || callLog.contains("read_page"), let m = map {
+            let names = Agent.names(in: intent), known = names.isEmpty ? [] : Names.sounds(shown + "\n" + (c.args["text"] as? String ?? ""))
+            if !names.isEmpty, names.allSatisfy({ !known.contains(Names.sound($0)) }), warned.insert("about something else").inserted {
+                let shut = unopened(m), place = shut.isEmpty ? "" : " (behind \(shut.prefix(4).joined(separator: ", "))?)"
+                return ("about something else", "The user asked about \(names.joined(separator: " ")), and that name was on none of the screens you looked at. If your answer is about something else, don't give it: " +
+                        "look where it may be\(place), or say that you don't see it and name what is there instead. Only if the answer is right all the same, make the same call again.")
+            }
+        }
         if ["answer", "done"].contains(c.name), let left = notTakenBack() { return ("the wrong one", left) }
         if c.name == "done", isQuestion, steps > 1, refusals < (kind == "action" && worked ? 1 : 2) {     // done as the only call = chatter / "not for me"
             refusals += 1
@@ -787,6 +797,14 @@ final class Agent {
         let verbs = "تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت"
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
+    }
+
+    /// The names in the model's own words for a request: "check if Karim Haddad's account is verified" has two.
+    static func names(in intent: String) -> [String] {
+        let common: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july",
+                                   "august", "september", "october", "november", "december", "arabic", "english", "syrian", "safari", "mac", "internet"]
+        return intent.split(whereSeparator: { !$0.isLetter }).dropFirst().map(String.init)
+            .filter { $0.count > 2 && $0.first?.isUppercase == true && $0 != $0.uppercased() && !common.contains($0.lowercased()) }
     }
 
     /// Whether an answer or a question says that something can't be found: «مو موجود», "I don't see it".
@@ -1289,7 +1307,8 @@ final class Agent {
         /// Several icons or photos without a name, and no telling which: a click would be a guess.
         func nameless(_ it: Item) -> String? {
             let same = m.items.filter { $0.role == it.role && $0.label == it.label }
-            guard it.label == "icon" || it.label.hasPrefix("photo "), same.count > 1, near.map({ n in same.filter { low($0.place).contains(low(n)) }.count != 1 }) ?? true else { return nil }
+            let beside = near.map { n in m.tree.homes(n).filter { i in same.contains { $0.id == m.items[i].id } }.count }
+            guard it.label == "icon" || it.label.hasPrefix("photo "), same.count > 1, beside != 1 else { return nil }
             return "\(same.count) \(it.label == "icon" ? "icons" : "pictures") here have no name: \(Look.on ? "look first, then " : "")call it by the id of the one you mean"
         }
         if let near, !near.isEmpty {

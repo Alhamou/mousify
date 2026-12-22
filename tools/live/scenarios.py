@@ -55,6 +55,7 @@ class Scenario:
     tab: bool = False                               # opens in a tab of its own
     fresh: bool = False                             # the browser has only just been started
     app: str = None                                 # the app that must be in front at the end; "!name": must not
+    intent: str = None                              # what the scripted model says it understood; else the command itself
 
     @property
     def group(self): return self.id.split("-")[0]
@@ -380,6 +381,11 @@ SCENARIOS = [
       [ask("حساب كريم حموي مو موجود هون. وين بلاقيه؟", refuse=True), click("متجر الشام ▾"), click("Karim Hamwi"), click("إعدادات الحساب"), see("غير موثّق"), answer("لا، مو موثّق")], {"account": "karim"}, says="مو موثّق"),
     S("rule-stay", "/ads.html", "شوف إذا حساب كريم حموي موثّق",
       [go("https://www.google.com/search?q=Karim+Hamwi", refuse=True, hasty=True), click("متجر الشام ▾"), click("Karim Hamwi"), click("إعدادات الحساب"), see("غير موثّق"), answer("لا، مو موثّق")], {"account": "karim"}, says="مو موثّق"),
+    S("rule-other", "/ads.html", "شوف إذا حساب كريم حداد موثّق",
+      [click("إعدادات الحساب"), answer("حساب متجر الشام موثّق", refuse=True), click("متجر الشام ▾"), see("Karim Hamwi"), answer("ما في حساب باسم كريم حداد هون. في Karim Hamwi و Karim Shop")],
+      never="account", says="Hamwi", intent="check if the account of Karim Haddad is verified"),
+    S("rule-exact", "/shop.html", "ضيف Orbit Mouse عالسلة",
+      [raw("type_text", label="Search products", text="Orbit", submit=True), choose("Sort by", "Price: high to low"), raw("click", label="Add to cart", near="Orbit Mouse"), done()], {"cart": {"k8": 1}}, never="paid"),
     S("rule-again", "/docs.html", "افتح localhost:8765/terms.html", [go("localhost:8765/terms.html"), go("localhost:8765/terms.html", refuse=True), done()], {"at": "/terms.html"}, after="cmd+w"),
     S("rule-search", "/docs.html", "دوّر على مواعيد الدعم بـ localhost:8765", [*(go(f"localhost:8765/terms.html?q={n}") for n in (1, 2)), go("localhost:8765/terms.html?q=3", refuse=True), done()], {"at": "/terms.html"}, after=("cmd+w", "cmd+w")),
     S("rule-asked", "/mail.html", "قديش فاتورة أحمد؟",

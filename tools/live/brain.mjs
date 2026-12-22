@@ -144,12 +144,17 @@ function eyes(pictures) {
     return { items, spans, chains, busy, inDialog: dialog === null ? [0, 0] : spans[dialog], said: inside.filter(o => o.role === 'h' || o.role === 'text').map(o => o.label).join(' '), dialog: (inside.find(o => o.role === 'h') || inside.find(o => o.role === 'text') || inside[0])?.label };
   };
 
+  /// Walker.homes: «Orbit Mouse» isn't the Orbit Mouse Pro
+  const homesOf = (m, near) => {
+    const letters = s => (s || '').toLowerCase().replace(/\P{L}/gu, ''), name = letters(near), fits = m.items.flatMap((it, i) => low(it.label).includes(low(near)) || low(it.place).includes(low(near)) ? [i] : []);
+    const exact = name ? fits.filter(i => letters(m.items[i].label) === name || letters(m.items[i].place) === name) : []; return exact.length ? exact : fits;
+  };
   const pick = (m, label, near) => {
     const w = low(label), rank = it => { const l = low(it.label), r = l === w || l === 'icon:' + w || low(`${it.label}=${it.value}`) === w ? 0 : l.startsWith(w) ? 2 : l.includes(w) ? 4 : null; return r === null ? null : r + (PASSIVE.has(it.role) ? 1 : 0); };
     const ranked = m.items.map((it, i) => [i, rank(it)]).filter(x => x[1] !== null); if (!ranked.length) return null;
     const best = Math.min(...ranked.map(x => x[1]));
     if (!near) return m.items[ranked.find(x => x[1] === best)[0]];
-    const homes = m.items.flatMap((it, i) => low(it.label).includes(low(near)) || low(it.place).includes(low(near)) ? [i] : []); if (!homes.length) return null;
+    const homes = homesOf(m, near); if (!homes.length) return null;
     const far = i => { if (homes.includes(i)) return 0; for (const b of [...m.chains[i]].reverse()) { const [f, t] = m.spans[b]; if (homes.some(h => h >= f && h < t)) return t - f; } return 1e9; };
     const close = ranked.filter(x => x[1] - best < 2).map(x => x[0]).filter(i => !homes.includes(i) || low(m.items[i].place).includes(low(near)));
     close.sort((a, b) => far(a) - far(b) || Math.abs(a - homes[0]) - Math.abs(b - homes[0]));
@@ -158,7 +163,7 @@ function eyes(pictures) {
   /// Agent.resolve: several icons or photos without a name, and no telling which
   const nameless = (it, near) => {
     const same = now.items.filter(o => o.role === it.role && o.label === it.label);
-    if (it.label !== 'icon' && !it.label.startsWith('photo ') || same.length < 2 || near && same.filter(o => low(o.place).includes(low(near))).length === 1) return null;
+    if (it.label !== 'icon' && !it.label.startsWith('photo ') || same.length < 2 || near && homesOf(now, near).filter(i => same.includes(now.items[i])).length === 1) return null;
     return `${same.length} ${it.label === 'icon' ? 'icons' : 'pictures'} here have no name: ${pictures ? 'look first, then ' : ''}call it by the id of the one you mean`;
   };
   const brief = it => ({ role: it.role, label: it.label, value: it.value, place: it.place || '', name: it.name, x: it.x, y: it.y, w: it.r.width, h: it.r.height, uid: it.uid });
@@ -579,6 +584,9 @@ function questionCue(s) {
 }
 
 const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+/// Agent.names: the names in the model's own words for a request
+const COMMON = new Set('monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december arabic english syrian safari mac internet'.split(' '));
+const namesIn = intent => intent.split(/\P{L}+/u).filter(Boolean).slice(1).filter(w => w.length > 2 && /^\p{Lu}/u.test(w) && w !== w.toUpperCase() && !COMMON.has(w.toLowerCase()));
 /// Agent.misses: does it say that something can't be found?
 const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
 /// Agent.touches: buttons that do something to an item
@@ -620,13 +628,13 @@ class Agent {
   constructor(world) { this.world = world; }
 
   async command(say, approve) {
-    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say };
+    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say, shown: '' };
     if (!this.brain) {
       this.brain = LIVE ? new Live() : new Flash(); this.sent = '';
       const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
       if (note) if (VOICE) { await this.brain.open; this.brain.context(note); } else this.brain.text(note);
     }
-    w.seen = null; const m = await w.look(); t.pages.add(m.url); const arabic = ARABIC_TEXT.test(say);
+    w.seen = null; const m = await w.look(); t.pages.add(m.url); t.shown = m.text + m.glance; const arabic = ARABIC_TEXT.test(say);
     const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, looked = { ...b.eyes };
     if (VOICE) await b.speak(say, m.text === this.sent ? '' : `${m.text + m.glance}\n\n${P.first}`);
     else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\n${P.first}\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
@@ -678,6 +686,7 @@ class Agent {
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
       if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
       t.trail.push(`${c.name} ${short} → ${(r.error ? 'ERROR ' + r.error : r.seen ? `${r.seen} ${r.point || r.element || ''}` : r.result || 'page').slice(0, 200)}`);
+      t.shown += '\n' + [r.page, r.seen, r.words].filter(Boolean).join('\n');
       if (!r.error && !['read_page', 'wait', 'look'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
       settle = Math.max(settle, s);
       if (a.finish === true && !r.error) {
@@ -704,7 +713,7 @@ class Agent {
         t.trail.push('   = ' + end.look);
       }
       if (m.text !== this.sent) {
-        end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
+        end.screen = m.text + m.glance; t.shown += '\n' + end.screen; this.sent = m.text; t.still = 0;
         if (still && !look && w.last) end.warning = 'about the click itself: ' + this.noEffect;
         const known = t.pages.size, asks = t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind); if (m.url && t.pages.add(m.url).size > Math.max(known, 4) && asks) { end.warning = `This is page ${t.pages.size} for one question. Answer now with what you found, or say plainly that it isn't there.`; t.guards.push('many pages'); }
         else if (asks && t.steps > 9) { end.warning = `${t.steps} steps for one question are too many. Answer now with what you found, or say plainly that you couldn't find it.`; t.guards.push('many steps'); }
@@ -748,6 +757,10 @@ class Agent {
       const more = before > 1 && once('another search', 'You searched there twice already for this request. Say what you found so far, or ask the user what exactly they mean. Only if the request really needs one more search, make the same call again.'); if (more) return more;
     }
     if (c.name === 'answer' && !t.worked && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', 'You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn\'t done.'); if (none) return none; }
+    if (c.name === 'answer' && question && (t.acted || t.calls.includes('read_page'))) {
+      const names = namesIn(t.intent), known = names.length ? sounds(`${t.shown}\n${c.args.text || ''}`) : null, shut = unopened(this.world.map);
+      const other = names.length && names.every(n => !known.has(sound(n))) && once('about something else', `The user asked about ${names.join(' ')}, and that name was on none of the screens you looked at. If your answer is about something else, don't give it: look where it may be${shut.length ? ` (behind ${shut.slice(0, 4).join(', ')}?)` : ''}, or say that you don't see it and name what is there instead. Only if the answer is right all the same, make the same call again.`); if (other) return other;
+    }
     const left = ['answer', 'done'].includes(c.name) && this.notTakenBack(t); if (left) return ['the wrong one', left];
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < (t.kind === 'action' && t.worked ? 1 : 2)) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
