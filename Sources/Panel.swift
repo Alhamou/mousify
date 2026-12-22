@@ -487,8 +487,8 @@ final class PanelHost: NSHostingView<PanelView> {
     private final class Watcher: NSObject {
         weak var host: PanelHost?
         init(_ h: PanelHost) { host = h }
-        @objc func mouseEntered(with e: NSEvent) { host?.onHover?(true) }
-        @objc func mouseExited(with e: NSEvent) { host?.onHover?(false) }
+        @objc(mouseEntered:) func mouseEntered(with e: NSEvent) { host?.onHover?(true) }
+        @objc(mouseExited:) func mouseExited(with e: NSEvent) { host?.onHover?(false) }
     }
 }
 
