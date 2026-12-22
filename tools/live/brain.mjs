@@ -23,7 +23,7 @@ function eyes(pictures) {
   const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text', progressbar: 'busy' };
   const ids = new WeakMap(); let last = 0;
   const uid = e => { if (!ids.has(e)) ids.set(e, ++last); return ids.get(e); };
-  const clean = (s, n = 70) => (s || '').replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, n);
+  const clean = (s, n = 70) => (s || '').replace(/[\uE000-\uF8FF]/g, '').replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, n);
   const low = s => clean(s, 999).toLowerCase();
   let now = null;
 
@@ -119,7 +119,7 @@ function eyes(pictures) {
     };
     walk(document.body, 0, 0);
     // look-alikes get the name of the row or card they are in
-    const same = {};
+    const same = {}, count = {}; for (const it of items) if (['text', 'h', 'link'].includes(it.role)) count[it.label] = (count[it.label] || 0) + 1;
     items.forEach((it, i) => { if (!PASSIVE.has(it.role)) (same[it.role + it.label] ||= []).push(i); });
     const place = (i, all) => {
       let texts = '';
@@ -133,8 +133,10 @@ function eyes(pictures) {
       if (/\p{L}/u.test(texts)) return texts.slice(0, 40);
       const icon = /^(icon.*)?$/.test(items[i].label), before = [], back = icon ? 6 : i === all[0] ? Math.min(25, ...all.slice(1).map((k, n) => k - all[n])) - 1 : 25;
       for (let j = i - 1; j >= Math.max(0, i - back) && !all.includes(j); j--) if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) before.push(items[j]);
-      const titles = icon ? [] : before.filter(o => /^\p{L}/u.test(o.label) && (o.role === 'h' || o.role === 'link' && same['link' + o.label].length === before.filter(b => b.role === 'link' && b.label === o.label).length));
-      const written = titles.filter(o => o.r.height < 80), tallest = Math.max(0, ...written.map(o => o.r.height)), title = titles.find(o => o.role === 'h') || written.findLast(o => o.r.height > tallest - 4) || titles.at(-1);
+      const letters = l => (l.match(/\p{L}/gu) || []).length, size = o => Math.sqrt(o.r.width * o.r.height / o.label.length);
+      const told = icon ? [] : before.filter(o => /^\p{L}/u.test(o.label) && letters(o.label) > (o.label.match(/\p{N}/gu) || []).length && count[o.label] - before.filter(b => b.label === o.label).length < Math.min(2, all.length - 1));
+      const links = told.filter(o => o.role === 'link'), lines = links.filter(o => o.r.height < 80), tallest = Math.max(0, ...lines.map(o => o.r.height)), headed = all.slice(1).filter((k, n) => items.slice(all[n], k).some(o => o.role === 'h' && /\p{L}/u.test(o.label))).length * 2 >= all.length - 1;
+      const title = headed && told.find(o => o.role === 'h') || lines.find(o => o.r.height > tallest - 2) || links[0] || told.filter(o => o.role === 'text').sort((a, b) => size(b) - size(a))[0];
       return (title || before.find(o => /\p{L}/u.test(o.label)) || before[0])?.label.slice(0, 40) || texts;
     };
     for (const g of Object.values(same)) if (g.length > 1 || ['', 'icon'].includes(items[g[0]].label)) { const p = g.map(i => place(i, g)); if (g.length === 1 || new Set(p).size > 1) g.forEach((i, k) => { items[i].place = p[k]; }); }
@@ -355,7 +357,11 @@ class World {
           else if (a.replace && /^(input|textarea|combo)$/.test(this.map.items[this.map.focus - 1]?.role)) a = { ...a, id: this.map.focus };
         }
         if (a.id || a.label) {
-          const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
+          let it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
+          if (/^(btn|link|check|radio|menu|tab|mitem|toggle)$/.test(it.role)) {
+            const fields = this.map.items.filter(i => /^(input|search|textarea|combo)$/.test(i.role) && i.label.toLowerCase().includes(it.label.toLowerCase())); if (fields.length !== 1) return [{ error: `${it.name} takes no text: click it first, then choose or type in what opens` }, 0];
+            it = await js(x => __mousify.resolve(x), { label: fields[0].label }); if (it.error) return [it, 0];
+          }
           if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
           if (!gate(a.submit ? (/message|reply|comment|chat|compose|write|post|رسالة|رد|تعليق|اكتب/i.test(it.label) ? 2 : 1) : 0)) return [{ declined: true }, 0];
           this.last = it; const set = await js(([t, clear]) => __mousify.set(t, clear), [text, !!a.replace]); if (set) return [set.result ? { result: `${set.result} in ${it.role} "${it.label}"` } : set, 1];
@@ -443,7 +449,7 @@ class Brain {
       generationConfig: { responseMimeType: 'application/json', responseSchema: P.eyesAnswer, thinkingConfig: { thinkingLevel: env.BRAIN_EYES_THINKING || 'low' } } }), u = o.usageMetadata || {}, e = this.eyes;
     e.looks++; e.ms += o.ms; e.in += u.promptTokenCount || 0; e.out += (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
     let say; try { say = JSON.parse(wrote(o)); } catch { return { error: "the picture couldn't be read: go by the text of the screen" }; }
-    return { result, seen: say.seen, at: !sheet && say.point?.length === 2 ? { x: say.point[1], y: say.point[0] } : null };
+    return { result, seen: /\p{L}/u.test(say.seen) ? say.seen : `it says ${say.seen}`, at: !sheet && say.point?.length === 2 ? { x: say.point[1], y: say.point[0] } : null };
   }
 }
 
@@ -548,6 +554,9 @@ const PICKS = new Set(('آخر اخر أول اول أولى اولى تاني �
   'last first second third latest newest oldest recent cheapest biggest largest smallest next previous top').split(' '));
 const DEEDS = new Set(('إلغاء الغاء حذف إزالة ازالة تعديل تغيير تحرير إضافة اضافة حفظ إرسال ارسال نسخ مشاركة طباعة فتح إغلاق اغلاق عرض تحميل تنزيل رفع بحث تأكيد حجز دفع شراء إنشاء انشاء تجديد إيقاف ايقاف تشغيل ' +
   'cancel delete remove edit change add save send copy share print open close view show hide download upload search confirm book pay buy create new rename move archive reply forward manage renew pause resume start stop').split(' '));
+const MEANING = new Map(('email mail ايميل إيميل بريد|mobile phone cell موبايل موبيل جوال هاتف تلفون تليفون|message messages رسالة رسائل رسايل مسج|picture pictures photo photos image صورة صور|black أسود اسود سودا سوداء|white أبيض ابيض بيضا بيضاء|red أحمر احمر حمرا حمراء|blue أزرق ازرق زرقا زرقاء|green أخضر اخضر خضرا خضراء|yellow أصفر اصفر صفرا صفراء|grey gray رمادي رمادية|small صغير صغيرة زغير زغيرة|large big كبير كبيرة|monday mon اثنين إثنين اتنين تنين|tuesday tue ثلاثاء تلاتا ثلاثا|wednesday wed أربعاء اربعاء أربعا اربعا|thursday thu خميس|friday fri جمعة|saturday sat سبت|sunday sun أحد احد|january jan يناير|february feb فبراير شباط|march mar مارس آذار اذار|april apr أبريل ابريل نيسان|may مايو أيار ايار|june jun يونيو حزيران|july jul يوليو تموز|august aug أغسطس اغسطس آب|september sep سبتمبر أيلول ايلول|october oct أكتوبر اكتوبر|november nov نوفمبر|december dec ديسمبر').split('|').flatMap((g, i) => g.split(' ').map(w => [w, i])));
+const PREFIXES = ['وال', 'بال', 'عال', 'هال', 'لل', 'ال', 'و', 'ل', 'ب', 'ع', 'ه'];
+const meanings = text => new Set(text.toLowerCase().split(/\P{L}+/u).flatMap(w => [w, ...PREFIXES.filter(p => w.startsWith(p)).map(p => w.slice(p.length))]).map(w => MEANING.get(w)).filter(m => m !== undefined));
 function sound(w) {
   w = w.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''); let s = '';
   if (/[\u0600-\u06ff]/.test(w)) w = [...w].map(c => ARABIC[c] || '').join(''); else for (const [a, b] of LATIN) w = w.replaceAll(a, b);
@@ -558,17 +567,19 @@ function sounds(text, spoken) {
   const all = new Set();
   for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w && !(spoken && SMALL.has(w)))) {
     if (/^\p{N}+$/u.test(w)) { const n = [...w].map(c => c >= '٠' && c <= '٩' ? c.charCodeAt(0) - 0x660 : c).join('').replace(/^0+/, ''); if (n) all.add(n); continue; }
-    const forms = [w]; for (const p of spoken ? ['وال', 'بال', 'عال', 'هال', 'لل', 'ال', 'و', 'ل', 'ب', 'ع', 'ه'] : ['ال']) if (w.startsWith(p) && w.length > p.length + 2) forms.push(w.slice(p.length));
+    const forms = [w]; for (const p of spoken ? PREFIXES : ['ال']) if (w.startsWith(p) && w.length > p.length + 2) forms.push(w.slice(p.length));
     for (const f of (spoken ? forms : forms.slice(-1)).map(sound)) if (f.length > 1) all.add(f);
   }
   return all;
 }
+const numbers = text => [...sounds(text)].filter(w => /^\p{N}/u.test(w));
 const onlyDeed = said => { const all = said.toLowerCase().split(/\P{L}+/u).filter(Boolean), told = all.filter(w => !SMALL.has(w)); return told.length === 1 && (ARABIC_TEXT.test(told[0]) ? !told[0].startsWith('ال') && /(ها|ه|و|هن|هم)$/.test(told[0]) : /^(it|this|that|them)$/.test(all.at(-1))); };
 function rivals(chosen, others, said, twins) {
   const words = s => s.toLowerCase().split(/\P{L}+/u); if (words(said).some(w => PICKS.has(w)) || !twins && words(chosen).some(w => DEEDS.has(w))) return [];
   const s = sounds(said, true), own = sounds(chosen), hit = [...own].filter(w => s.has(w) || [...s].some(x => x.length > 3 && x.startsWith(w))), key = x => [...x].sort().join(), seen = new Set([key(own)]);
   if (!hit.length) return twins && onlyDeed(said) ? others.filter(o => !seen.has(key(sounds(o))) && seen.add(key(sounds(o)))) : [];
-  return others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
+  const same = [...meanings(chosen)].filter(m => meanings(said).has(m));
+  return others.filter(o => { const t = sounds(o); return hit.every(w => t.has(w)) && same.every(m => meanings(o).has(m)) && (![...own].every(w => t.has(w)) || [...t].some(w => !own.has(w) && s.has(w))) && !seen.has(key(t)) && seen.add(key(t)); });
 }
 
 // ---------------------------------------------------------------- the rules: Agent.swift
@@ -590,6 +601,9 @@ const COMMON = new Set('monday tuesday wednesday thursday friday saturday sunday
 const namesIn = intent => intent.split(/\P{L}+/u).filter(Boolean).slice(1).filter(w => w.length > 2 && /^\p{Lu}/u.test(w) && w !== w.toUpperCase() && !COMMON.has(w.toLowerCase()));
 /// Agent.misses: does it say that something can't be found?
 const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+/// Agent.most: about a whole list; Agent.goesOn: and there is more of it
+const most = said => /(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+const GOES_ON = /(^|[" ])(Next( page| results)?|(Show|Load|See|View) more( results| products)?|More results|(الصفحة )?التالية|التالي|(عرض|شوف|إظهار|تحميل) المزيد|Nächste( Seite)?|Mehr (anzeigen|laden)) ?[›»→>]?("|$)/m;
 /// Agent.touches: buttons that do something to an item
 const TOUCHES = /^(icon:)?((not )?(starred|important)|star|like|follow|subscribe|archive|delete|remove|trash|add to|buy|send|post|publish|block|report|mute|pin|flag|spam|mark as)\b|^(حذف|[أا]رشفة|[إا]رسال|[إا]ضافة|[أا]ضف|شراء|نشر|كتم|حظر|تثبيت|متابعة$|اشتراك$|[إا]عجاب|نجمة|تمييز)/i;
 /// Agent.unopened: where on the page something may be that isn't on the screen
@@ -728,7 +742,8 @@ class Agent {
       }
       if (icon && (look || !still) && !/^icon/.test(icon)) await w.page.evaluate(x => (window.__learned ||= []).push(x), { x: w.last.x, y: w.last.y, name: icon.toLowerCase().slice(0, 24) }).catch(() => {});
     }
-    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''} | step ${t.steps}/${MAX_STEPS}${ARABIC_TEXT.test(t.request) ? ' | answer in Syrian Arabic' : ''}`;
+    const goal = numbers(`${t.intent} ${t.done_when}`), lost = numbers(t.request).some(n => !goal.includes(n));
+    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''}${lost ? ` | in the user's words: «${t.request}»` : ''} | step ${t.steps}/${MAX_STEPS}${ARABIC_TEXT.test(t.request) ? ' | answer in Syrian Arabic' : ''}`;
     t.stuck = !!end.error;
     this.brain.answer(out);
   }
@@ -762,9 +777,15 @@ class Agent {
       const names = namesIn(t.intent), known = names.length ? sounds(`${t.shown}\n${c.args.text || ''}`) : null, shut = unopened(this.world.map);
       const other = names.length && names.every(n => !known.has(sound(n))) && once('about something else', `The user asked about ${names.join(' ')}, and that name was on none of the screens you looked at. If your answer is about something else, don't give it: look where it may be${shut.length ? ` (behind ${shut.slice(0, 4).join(', ')}?)` : ''}, or say that you don't see it and name what is there instead. Only if the answer is right all the same, make the same call again.`); if (other) return other;
     }
+    const part = c.name === 'answer' && question && this.onlyPart(t); if (part) return ['only a part', part];
     const left = ['answer', 'done'].includes(c.name) && this.notTakenBack(t); if (left) return ['the wrong one', left];
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < (t.kind === 'action' && t.worked ? 1 : 2)) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
+  }
+  /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it.
+  onlyPart(t) {
+    const more = most(t.request) && t.shown.match(GOES_ON); if (!more || t.warned.part || t.trail.some(x => /^(click|type_text|open_url) .*(sort|ترتيب|رتب|فرز|next|more|التالي|المزيد)/i.test(x))) return null; t.warned.part = true;
+    return `The list goes on behind «${more[0].replace(/^[\s"]+|[\s"]+$/g, '')}», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first (a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again.`;
   }
   /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too.
   notTakenBack(t) {
@@ -794,7 +815,7 @@ class Agent {
     const m = this.world.map, name = i => i.place ? `${i.label} · ${i.place}` : i.label, plain = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const away = [...m.glance.matchAll(new RegExp(it.place ? `${it.role} "${plain(it.label)}"[^,]*? in "([^"]+)"` : `${it.role} "([^"]+)"`, 'g'))].map(x => it.place ? `${it.label} · ${x[1]}` : x[1]);
     const same = rivals(name(it), m.items.filter(i => i.role === it.role && (it.place ? i.label === it.label : !i.place)).map(name).concat(away), t.request, !!it.place);
-    if (!same.length || it.role === 'link' && same.length > 3 || t.warned.several) return null;
+    if (!same.length || it.role === 'link' && same.length > 3 || t.warned.several) { const part = it.place && this.onlyPart(t); if (part) t.guards.push('only a part'); return part ? { error: part } : null; }
     t.warned.several = true; t.guards.push('several fit');
     return { error: `Wait: what the user said also fits ${same.slice(0, 3).map(x => `«${x}»`).join(', ')}. Is «${name(it)}» the only one that fits everything they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them.` };
   }

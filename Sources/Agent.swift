@@ -680,7 +680,8 @@ final class Agent {
         // keep the goal in front of the model on every step (long tasks can push the request out of its context)
         if !intent.isEmpty, var last = responses.popLast() {
             var r = last["response"] as? [String: Any] ?? [:]
-            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
+            let lost = !Names.numbers(request).isSubset(of: Names.numbers("\(intent) \(doneWhen)"))      // a date or a price that isn't in its goal gets lost on the way
+            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + (lost ? " | in the user's words: «\(request)»" : "") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
             last["response"] = r
             responses.append(last)
         }
@@ -772,6 +773,7 @@ final class Agent {
                         "look where it may be\(place), or say that you don't see it and name what is there instead. Only if the answer is right all the same, make the same call again.")
             }
         }
+        if c.name == "answer", isQuestion, let why = onlyPart() { return ("only a part", why) }
         if ["answer", "done"].contains(c.name), let left = notTakenBack() { return ("the wrong one", left) }
         if c.name == "done", isQuestion, steps > 1, refusals < (kind == "action" && worked ? 1 : 2) {     // done as the only call = chatter / "not for me"
             refusals += 1
@@ -781,6 +783,19 @@ final class Agent {
         }
         return nil
     }
+
+    /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request.
+    private func onlyPart() -> String? {
+        guard Agent.most(request), let r = shown.range(of: Agent.goesOn, options: .regularExpression),
+              !trace.contains(where: { $0.range(of: "sort|ترتيب|رتب|فرز|next|more|التالي|المزيد", options: [.regularExpression, .caseInsensitive]) != nil }), warned.insert("only a part").inserted else { return nil }
+        return "The list goes on behind «\(shown[r].trimmingCharacters(in: CharacterSet(charactersIn: " \"\n")))», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first " +
+            "(a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again."
+    }
+    static func most(_ said: String) -> Bool {
+        let t = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        return t.range(of: "(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\\b", options: .regularExpression) != nil
+    }
+    static let goesOn = "(?m)(^|[\" ])(Next( page| results)?|(Show|Load|See|View) more( results| products)?|More results|(الصفحة )?التالية|التالي|(عرض|شوف|إظهار|تحميل) المزيد|Nächste( Seite)?|Mehr (anzeigen|laden)) ?[›»→>]?(\"|$)"
 
     /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too. Asked once, before the request ends.
     private func notTakenBack() -> String? {
@@ -1088,6 +1103,10 @@ final class Agent {
                 return (["error": "Wait: what the user said also fits \(same.prefix(3).map { "«\($0)»" }.joined(separator: ", ")). Is «\(found.label)\(found.place.isEmpty ? "" : " · " + found.place)» the only one that fits everything " +
                     "they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them."], .none)
             }
+            if !found.place.isEmpty, let why = onlyPart() {
+                guards.append("only a part"); Log.d("  ⛔ only a part of the list: \(found.name)")
+                return (["error": why], .none)
+            }
             let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))
             let dialog = m.tree.dialogText(around: found)
             let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
@@ -1116,6 +1135,11 @@ final class Agent {
                 let (found, why) = resolve(a, in: m)
                 guard let found else { return (["error": why], .none) }
                 it = found
+                if Screen.pressable.contains(found.role), found.role != "select", found.role != "combo" {        // keys on a button go nowhere, and a space presses it
+                    let fields = m.items.filter { Screen.typed.contains($0.role) && $0.label.lowercased().contains(found.label.lowercased()) }
+                    guard fields.count == 1 else { return (["error": "\(found.name) takes no text: click it first, then choose or type in what opens"], .none) }
+                    it = fields[0]
+                }
             } else if let m = map, m.tree.page != nil, let focus = AX.attr(AX.appElement(m.app), kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }), !AX.takesText(focus) {
                 let fields = m.items.filter { Screen.typed.contains($0.role) && m.tree.isInPage($0) && !$0.marks.contains("disabled") }       // the page would swallow it
                 if fields.count > 1 { return (["error": "no field has the focus, so the text would go nowhere. Say which one with label: " + fields.prefix(5).map { "«\($0.label)»" }.joined(separator: ", ")], .none) }

@@ -12,6 +12,8 @@ struct Item {
     var rect: CGRect
     let el: AXUIElement
     var center: CGPoint { CGPoint(x: rect.midX, y: rect.midY) }
+    /// About how large its letters are, however many lines they fill.
+    var letters: CGFloat { (rect.width * rect.height / CGFloat(max(1, label.count))).squareRoot() }
     /// `btn "Add to cart" in "Luma Desk Lamp" [disabled]`: what the model reads, without id and position.
     var name: String {
         "\(role) \"\(label)\"" + (value.isEmpty ? "" : " = \"\(value)\"") + (place.isEmpty ? "" : " in \"\(place)\"") + marks.map { " [\($0)]" }.joined()
@@ -79,9 +81,12 @@ enum AX {
     }
     static func str(_ e: AXUIElement, _ a: String) -> String? { text(attr(e, a)) }
     static func text(_ v: AnyObject?) -> String? {
-        guard let s = v as? String, !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard let s = (v as? String).map(plain), !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return s
     }
+    /// Without the letters of icon fonts, which mean nothing outside their own font.
+    static func plain(_ s: String) -> String { s.unicodeScalars.contains(where: isGlyph) ? String(String.UnicodeScalarView(s.unicodeScalars.filter { !isGlyph($0) })) : s }
+    private static func isGlyph(_ c: Unicode.Scalar) -> Bool { (0xE000...0xF8FF).contains(c.value) }
     static func frame(_ e: AXUIElement) -> CGRect? { rect(attr(e, kAXPositionAttribute), attr(e, kAXSizeAttribute)) }
     static func rect(_ p: AnyObject?, _ s: AnyObject?) -> CGRect? {
         guard let p, let s, CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
@@ -229,7 +234,7 @@ final class Walker {
 
     private static func clean(_ s: String?, _ max: Int = 70) -> String {
         guard let s else { return "" }
-        return String(s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'").trimmingCharacters(in: .whitespacesAndNewlines).prefix(max))
+        return String(AX.plain(s).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'").trimmingCharacters(in: .whitespacesAndNewlines).prefix(max))
     }
 
     private func read(_ n: Node) -> Item? {
@@ -323,8 +328,11 @@ final class Walker {
     func finish() {
         var same: [String: [Int]] = [:]
         for (i, it) in items.enumerated() where !Screen.passive.contains(it.role) && it.role != "mbar" { same[it.role + it.label, default: []].append(i) }
+        var count: [String: Int] = [:]
+        for it in items where ["text", "h", "link"].contains(it.role) { count[it.label, default: 0] += 1 }
         for group in same.values where group.count > 1 || items[group[0]].label.isEmpty || items[group[0]].label == "icon" {
-            let all = Set(group), places = group.map { place($0, all) { same["link" + $0]?.count ?? 0 } }
+            let between = zip(group, group.dropFirst()).filter { a, b in items[a..<b].contains { $0.role == "h" && $0.label.contains(where: \.isLetter) } }
+            let all = Set(group), headed = between.count * 2 >= group.count - 1, places = group.map { place($0, all, count, headed) }
             if group.count > 1, Set(places).count == 1 { continue }           // it says nothing new
             for (i, p) in zip(group, places) { items[i].place = p }
         }
@@ -338,7 +346,7 @@ final class Walker {
         }
     }
 
-    private func place(_ i: Int, _ lookAlikes: Set<Int>, links: (String) -> Int) -> String {
+    private func place(_ i: Int, _ lookAlikes: Set<Int>, _ count: [String: Int], _ headed: Bool) -> String {
         var texts = ""
         for box in chains[i].reversed() {                                     // from the smallest box outwards, up to the next look-alike
             let inside = spans[box]
@@ -360,14 +368,15 @@ final class Walker {
             if lookAlikes.contains(j) { break }
             if ["text", "h", "link"].contains(items[j].role), items[j].label.count > 1 { before.append(items[j]) }
         }
-        // a title says more than a price or a rating; an icon belongs to what is right beside it
+        // Its title stands on this card alone, and is no price or date: a heading, if the cards have their own, or the link in the largest
+        // letters (a very tall one is a picture), or the largest text. An icon belongs to what is right beside it.
         func isTitle(_ o: Item) -> Bool {
-            guard !icon, o.label.first?.isLetter == true else { return false }
-            return o.role == "h" || o.role == "link" && links(o.label) == before.filter { $0.role == "link" && $0.label == o.label }.count      // not what every card has: "Save for later"
+            let others = count[o.label, default: 0] - before.filter { $0.label == o.label }.count
+            return o.label.first?.isLetter == true && o.label.filter(\.isLetter).count > o.label.filter(\.isNumber).count && others < min(2, all.count - 1)
         }
-        // of several links the one in the largest letters, and of those the topmost; a very tall one is a picture
-        let titles = before.filter(isTitle), written = titles.filter { $0.rect.height < 80 }, tallest = written.map(\.rect.height).max() ?? 0
-        let title = titles.first(where: { $0.role == "h" }) ?? written.last(where: { $0.rect.height > tallest - 4 }) ?? titles.last
+        let told = icon ? [] : before.filter(isTitle), links = told.filter { $0.role == "link" }, lines = links.filter { $0.rect.height < 80 }, tallest = lines.map(\.rect.height).max() ?? 0
+        let heading = headed ? told.first(where: { $0.role == "h" }) : nil, link = lines.first(where: { $0.rect.height > tallest - 2 }) ?? links.first
+        let title = heading ?? link ?? told.filter { $0.role == "text" }.max(by: { $0.letters < $1.letters })
         let best = title ?? before.first { $0.label.contains(where: \.isLetter) } ?? before.first
         return String((best?.label ?? texts).prefix(40))
     }

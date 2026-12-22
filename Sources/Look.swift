@@ -222,9 +222,10 @@ enum Eyes {
         let used = got["usageMetadata"] as? [String: Any] ?? [:], parts = ((got["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
         let read = used["promptTokenCount"] as? Int ?? 0, wrote = (used["candidatesTokenCount"] as? Int ?? 0) + (used["thoughtsTokenCount"] as? Int ?? 0)
         let json = parts.filter { $0["thought"] as? Bool != true }.compactMap { $0["text"] as? String }.joined()
-        guard let say = json.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let seen = say["seen"] as? String, !seen.isEmpty else {
+        guard let say = json.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], var seen = say["seen"] as? String, !seen.isEmpty else {
             return (["error": "the picture couldn't be read: go by the text of the screen"], nil, read, wrote)
         }
+        if !seen.contains(where: \.isLetter) { seen = "it says \(seen)" }         // a bare 48 was taken for the number of an element
         let yx = p.isSheet ? nil : say["point"] as? [NSNumber], at = yx?.count == 2 ? CGPoint(x: yx![1].intValue, y: yx![0].intValue) : nil
         Log.d("  👁 \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(seen.prefix(300)) \(at.map { "at \($0)" } ?? "")")
         return (["result": p.about, "seen": seen], at, read, wrote)

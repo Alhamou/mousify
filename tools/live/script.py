@@ -123,9 +123,9 @@ class Script:
             self.trouble = str(e)
             yield "answer", {"text": f"SCRIPT: {e}"}
 
-    def call(self, name, args, refuse=False):
+    def call(self, name, args, refuse=False, sure=False):
         given = yield name, args
-        if not refuse and "make the same call again" in given.get("error", ""):      # it is sure
+        if not refuse and not sure and "make the same call again" in given.get("error", ""):      # it is sure
             given = yield name, args
         if ("error" in given) != refuse:
             raise Lost(f"{name} {args.get('label', args.get('text', ''))}: {given.get('error', 'was not refused')}")
@@ -184,7 +184,7 @@ class Script:
             yield from self.call("click", {"label": st["on"], **near, **more}, refuse)
             return
         it = yield from self.find(st["on"], st.get("near"), st.get("role"), st.get("n", 1))
-        yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more}, refuse)
+        yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more}, refuse, bool(st.get("sure")))      # sure: nothing may hold it back
 
     def do_look(self, st):
         """A picture of everything without a name, or of the whole page; what is written on it must be readable, too."""

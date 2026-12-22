@@ -25,6 +25,19 @@ enum Names {
         إلغاء الغاء حذف إزالة ازالة تعديل تغيير تحرير إضافة اضافة حفظ إرسال ارسال نسخ مشاركة طباعة فتح إغلاق اغلاق عرض تحميل تنزيل رفع بحث تأكيد حجز دفع شراء إنشاء انشاء تجديد إيقاف ايقاف تشغيل
         cancel delete remove edit change add save send copy share print open close view show hide download upload search confirm book pay buy create new rename move archive reply forward manage renew pause resume start stop
         """.split(whereSeparator: \.isWhitespace).map(String.init))
+    /// Words for the same thing that don't sound alike: what the user calls «الإيميل» is «البريد الإلكتروني» on the page.
+    private static let meaning: [String: Int] = {
+        let groups = """
+            email mail ايميل إيميل بريد|mobile phone cell موبايل موبيل جوال هاتف تلفون تليفون|message messages رسالة رسائل رسايل مسج|picture pictures photo photos image صورة صور|\
+            black أسود اسود سودا سوداء|white أبيض ابيض بيضا بيضاء|red أحمر احمر حمرا حمراء|blue أزرق ازرق زرقا زرقاء|green أخضر اخضر خضرا خضراء|yellow أصفر اصفر صفرا صفراء|grey gray رمادي رمادية|\
+            small صغير صغيرة زغير زغيرة|large big كبير كبيرة|monday mon اثنين إثنين اتنين تنين|tuesday tue ثلاثاء تلاتا ثلاثا|wednesday wed أربعاء اربعاء أربعا اربعا|thursday thu خميس|friday fri جمعة|saturday sat سبت|sunday sun أحد احد|\
+            january jan يناير|february feb فبراير شباط|march mar مارس آذار اذار|april apr أبريل ابريل نيسان|may مايو أيار ايار|june jun يونيو حزيران|july jul يوليو تموز|august aug أغسطس اغسطس آب|\
+            september sep سبتمبر أيلول ايلول|october oct أكتوبر اكتوبر|november nov نوفمبر|december dec ديسمبر
+            """
+        var all: [String: Int] = [:]
+        for (i, group) in groups.split(separator: "|").enumerated() { for w in group.split(whereSeparator: \.isWhitespace) { all[String(w)] = i } }
+        return all
+    }()
     private static let prefixes = ["وال", "بال", "عال", "هال", "لل", "ال", "و", "ل", "ب", "ع", "ه"]
 
     static func sound(_ word: String) -> String {
@@ -50,6 +63,16 @@ enum Names {
         return all
     }
 
+    private static func meanings(_ text: String) -> Set<Int> {
+        var all: Set<Int> = []
+        for w in text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init) {
+            for form in [w] + prefixes.filter(w.hasPrefix).map({ String(w.dropFirst($0.count)) }) { if let m = meaning[form] { all.insert(m) } }
+        }
+        return all
+    }
+
+    static func numbers(_ text: String) -> Set<String> { sounds(text).filter { $0.first?.isNumber == true } }
+
     /// Which of `others` fit what the user said as well as `chosen` does. «طلب سامر»: Samer Khoury was chosen, but there is Samer
     /// Haddad. When only one of them is named in full («Orbit Mouse», and there is an Orbit Mouse Pro), it is that one.
     /// `twins`: the same button in every row, which «ضيفها» alone doesn't tell apart.
@@ -60,9 +83,10 @@ enum Names {
         let hit = own.filter { w in s.contains(w) || s.contains { $0.count > 3 && $0.hasPrefix(w) } }          // Sep, September
         var seen: Set<Set<String>> = [own]
         if hit.isEmpty { return twins && onlyDeed(said) ? others.filter { seen.insert(sounds($0)).inserted } : [] }
+        let same = meanings(chosen).intersection(meanings(said))          // the others don't fit as well when they are not about that
         return others.filter { o in
             let theirs = sounds(o)
-            return hit.isSubset(of: theirs) && (!own.isSubset(of: theirs) || !theirs.subtracting(own).isDisjoint(with: s)) && seen.insert(theirs).inserted
+            return hit.isSubset(of: theirs) && same.isSubset(of: meanings(o)) && (!own.isSubset(of: theirs) || !theirs.subtracting(own).isDisjoint(with: s)) && seen.insert(theirs).inserted
         }
     }
 

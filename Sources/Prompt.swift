@@ -223,7 +223,7 @@ enum Prompt {
         var p = props
         // these are on every tool and paid for on every step, so they are short: BEFORE THE FIRST ACTION explains them
         if firstCalls.contains(name) {
-            p["intent"] = ["type": "string", "description": "first call only: what the user wants"]
+            p["intent"] = ["type": "string", "description": "first call only: all that the user wants, with every name, number and date"]
             p["kind"] = ["type": "string", "enum": ["question", "show", "action"]]
             p["target"] = ["type": "string", "description": "the exact item; \"unclear: A, B\" when several on the page fit"]
             p["done_when"] = ["type": "string", "description": "first call only: what must be true or answered at the end"]
