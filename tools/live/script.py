@@ -7,7 +7,7 @@ eyes (ScreenMap) or the hands (Actions) are to blame, not the understanding.
 import json
 import re
 
-LINE = re.compile(r'^(\d+) (\S+) "([^"]*)"(?: in "([^"]*)")?(.*?)(?: @(-?\d+),(-?\d+))?$')
+LINE = re.compile(r'^(\d+) (\S+) "([^"]*)"(?: = "([^"]*)")?(?: in "([^"]*)")?((?: \[[^\]]*\])*)(?: @(-?\d+),(-?\d+))?$')
 PASSIVE = {"text", "h", "img", "row", "cell"}
 
 
@@ -20,15 +20,15 @@ def norm(s): return re.sub(r"\s+", " ", s or "").strip().lower()
 
 class Item:
     def __init__(self, m):
-        self.id, self.role, self.label, self.place, self.state = int(m[1]), m[2], m[3], m[4] or "", m[5]
-        self.x, self.y = int(m[6] or 0), int(m[7] or 0)
+        self.id, self.role, self.label, self.value, self.place, self.state = int(m[1]), m[2], m[3], m[4] or "", m[5] or "", m[6]
+        self.x, self.y = int(m[7] or 0), int(m[8] or 0)
 
 
 class Script:
     def __init__(self, scenario):
         self.s = scenario
         self.players = {}                 # command number -> generator
-        self.screen, self.page, self.items = "", "", []
+        self.screen, self.page, self.items, self.away = "", "", [], ""
         self.trouble = None               # why the script could not go on
         self.requests = []                # (what the model saw, what it should do): replayed against real models
         self.tools = {}
@@ -71,7 +71,9 @@ class Script:
 
     def look(self, screen):
         self.screen = screen
-        self.items = [Item(m) for m in map(LINE.match, screen.split("\n")[1:]) if m]
+        lines = screen.split("\n")[1:]
+        self.items = [Item(m) for m in map(LINE.match, lines) if m]
+        self.away = norm(" ".join(line for line in lines if line.startswith(("ABOVE", "BELOW"))))
 
     # ---- the steps
 
@@ -131,8 +133,12 @@ class Script:
         return word in json.dumps(self.tools.get(tool, {}))
 
     def do_click(self, st):
-        it = yield from self.find(st["on"], st.get("near"), st.get("role"))
         more = {k: True for k in ("double", "right") if st.get(k)}
+        if self.knows("click", "near") and norm(st["on"]) in self.away and not self.spot(st["on"], st.get("near"), st.get("role")):
+            near = {"near": st["near"]} if st.get("near") else {}               # known to be further down: no need to scroll first
+            yield from self.call("click", {"label": st["on"], **near, **more})
+            return
+        it = yield from self.find(st["on"], st.get("near"), st.get("role"))
         yield from self.call("click", {"id": it.id, "label": it.label, **more})
 
     def do_fill(self, st):

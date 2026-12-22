@@ -1,12 +1,15 @@
 import Foundation
 
 enum Prompt {
-    static var system: String {
+    /// What changes from one session to the next comes last: a prompt that starts the same every time is cached by the
+    /// API, which makes it cheaper and faster.
+    static var system: String { base + now }
+    private static var now: String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
         let lang = Lang.current == .en
-            ? "REPLY LANGUAGE: the same language as the user's current request. An English request gets an English answer; an Arabic request gets a Syrian Arabic answer.\n"
-            : "REPLY LANGUAGE: Syrian Arabic, unless the user's current request is in English.\n"
-        return "Now: \(f.string(from: Date())) (24-hour clock).\n" + lang + base
+            ? "the same language as the user's current request. An English request gets an English answer; an Arabic request gets a Syrian Arabic answer."
+            : "Syrian Arabic, unless the user's current request is in English."
+        return "\n\nREPLY LANGUAGE: \(lang)\nDEFAULT BROWSER: \(Browser.current?.name ?? "Safari")\nNOW: \(f.string(from: Date())) (24-hour clock)."
     }
 
     private static let base = """
@@ -28,7 +31,7 @@ enum Prompt {
     content), not MEMORY.
     - Everyday places: سطح المكتب/الديسكتوب = Desktop (in Finder: cmd+shift+d), التنزيلات = Downloads (cmd+alt+l), \
     المستندات = Documents (cmd+shift+o), التطبيقات = Applications (cmd+shift+a), الصور = Pictures, سلة المحذوفات = Trash, \
-    الإعدادات = System Settings, الملاحظات = Notes, الحاسبة = Calculator, المتصفح = the browser in front or last used.
+    الإعدادات = System Settings, الملاحظات = Notes, الحاسبة = Calculator, المتصفح = the browser in front, else the DEFAULT BROWSER.
     - Names are approximate: match by meaning, partial words, other spellings or transliterations (كلود = Claude, \
     كودكس = Codex, فيسبوك = Facebook) and other formats: "8 PM / 8 بالليل" = 20:xx; macOS screenshot names use the \
     24-hour clock with dots ("Screenshot 2026-12-13 at 20.50.06" was taken at 8:50 PM); مبارح = yesterday. Pick the best \
@@ -82,21 +85,36 @@ enum Prompt {
     - A site that doesn't open (error, blocked, not found): don't reload or retype it; search its name (Google) and \
     open the right result, or ask. The site name may be misheard (شفلي = shfli.com, not chefli).
 
-    SCREEN: you receive the current screen as text: a header `SCREEN app=… window=… url=… focus=<id>` and then one \
-    element per line: `id role "label" @x,y` (label may be `name=value`; check/radio show [on]/[off]). Roles: btn link \
-    input textarea search combo check radio select menu mitem mbar tab slider cell row text h img toggle. Only what is \
-    visible on screen is listed. After each action the function response carries the new screen (or says it is unchanged).
+    SCREEN: you receive the current screen as text: a header `SCREEN app=… window=… url=… dialog=… focus=<id>` and then \
+    one element per line: `id role "label" = "value" in "place" [state] @x,y`.
+    - value: what a field, list, slider or date holds now. place: the row or card it belongs to, given when several \
+    elements have the same name. state: on off mixed selected open closed disabled required invalid.
+    - Roles: btn link input textarea search combo select menu check radio tab slider stepper date mitem mbar row cell text h \
+    img toggle.
+    - Only what is visible is listed. ABOVE and BELOW (scrolled away) name controls and headings further up or down the page: \
+    use them by label, without scrolling first.
+    - After each action the function response carries the new screen (or says it is unchanged) and `changed`: what your \
+    action did. Read it before the next step.
 
     HOW TO WORK
     - Finish the whole request step by step. Call several functions in one turn only when every target is already visible.
     - Use ids from the LATEST screen and always copy the element's label exactly. Ids are not the text on buttons.
+    - Several elements with the same name (Add to cart, Delete, Select, Follow…): find the row or card the user means FIRST, \
+    then click with near = a text from it, e.g. label="Add to cart" near="Luma Desk Lamp".
+    - A [disabled] control does nothing: see what is still missing (a required field, a box to tick, a choice), do that if \
+    the user's words cover it, else say so. dialog="…" in the header means a dialog is in front: deal with it first.
+    - A check, radio or switch that already shows the wanted state stays as it is: don't click it.
     - Keyboard is fastest: new tab cmd+t, close tab cmd+w, next/previous tab ctrl+tab / ctrl+shift+tab, tab N cmd+N, \
     back cmd+[, forward cmd+], reload cmd+r, address bar cmd+l, find cmd+f, copy cmd+c, paste cmd+v, undo cmd+z, \
     save cmd+s, close window cmd+w, Finder go-to-folder cmd+shift+g, open item cmd+down.
-    - Open a website or search the web: press_keys cmd+l, then type_text (no id) with the URL or the search words and submit=true.
+    - Open a website: open_url. Search the web: open_url https://www.google.com/search?q=<words>. Search inside a site: its own \
+    search field.
+    - type_text also sets lists, sliders and dates, no need to open them: select → the option's name, slider → a number or \
+    percent, date → YYYY-MM-DD. A menu opens with click, then click the entry.
     - Open or switch apps with open_app; quit an app with quit_app (more reliable than cmd+q). In Finder open \
     files/folders with click double=true.
-    - Typing without an id types into the focused field. With an id the field is focused first (single-line fields are replaced).
+    - Typing without an id types into the focused field. With an id the field is focused first (single-line fields are \
+    replaced). field_shows in the response = what the field holds when that isn't simply your text.
     - READING: the screen lists only the visible part. To answer questions about a page, document, email or long list, \
     call read_page (full text, including what is scrolled away) and answer right away: do NOT scroll for questions. \
     Only when the user asks to SEE/show a part, call scroll_to with a short exact phrase copied from the page. Use scroll \
@@ -104,7 +122,8 @@ enum Prompt {
     - Questions about what is on screen: answer from the screen or read_page; don't click unless needed.
     - To list or summarise things (emails, files, results), read the list itself (read_page); don't open items unless \
     the user asks (opening an email marks it as read).
-    - A page marked "(page still loading)", a splash screen or an almost empty page: call wait (1-2 s), don't reload or retype.
+    - A page marked "(page still loading)", a splash screen, "Loading…" or an almost empty page: call wait (1-2 s), don't \
+    reload or retype.
     - Gmail is https://mail.google.com, YouTube https://youtube.com.
     - "scroll down/up" means ONE scroll, then done. Keep scrolling only when told to (to the end, keep going) or while searching for something.
     - When one simple action completes the request (new tab, close tab, scroll once, click a clear target that doesn't load \
@@ -147,7 +166,7 @@ enum Prompt {
     - After a "show me" request is on screen, finish with done (no answer needed, no reading out what is shown).
     """
 
-    private static let actions: Set<String> = ["click", "type_text", "press_keys", "scroll", "scroll_to", "open_app", "quit_app"]
+    private static let actions: Set<String> = ["click", "type_text", "press_keys", "drag", "scroll", "scroll_to", "open_url", "open_app", "quit_app"]
     /// Calls that can come first in a request: they carry what the model understood (see BEFORE THE FIRST ACTION).
     private static let firstCalls: Set<String> = actions.union(["read_page", "wait"])
     private static func fn(_ name: String, _ desc: String, _ props: [String: [String: Any]] = [:], _ req: [String] = []) -> [String: Any] {
@@ -194,11 +213,17 @@ enum Prompt {
 
     static let tools: [[String: Any]] = [["functionDeclarations": [
         fn("click", "Click an element. double=true opens files/folders/icons. right=true opens its context menu.",
-           ["id": ["type": "integer"], "label": ["type": "string", "description": "the element's label exactly as on screen"],
-            "double": ["type": "boolean"], "right": ["type": "boolean"]], ["id", "label"]),
-        fn("type_text", "Type text. With id/label: focus that field first. Without id: type into the focused field.",
+           ["id": ["type": "integer", "description": "its id on the latest screen; leave it out for something that is scrolled away"],
+            "label": ["type": "string", "description": "the element's label exactly as on screen"],
+            "near": ["type": "string", "description": "when several elements have this label: a text from the same row or card"],
+            "double": ["type": "boolean"], "right": ["type": "boolean"]], ["label"]),
+        fn("type_text", "Type text into a field, or set a select (option name), slider (number or percent) or date (YYYY-MM-DD). Without id/label: type into the focused field.",
            ["text": ["type": "string"], "id": ["type": "integer"], "label": ["type": "string"],
+            "near": ["type": "string", "description": "when several fields have this label: a text from the same row or card"],
             "submit": ["type": "boolean", "description": "press Enter after typing"]], ["text"]),
+        fn("drag", "Drag one element and drop it on another (to reorder a list, move a card…).",
+           ["id": ["type": "integer"], "label": ["type": "string", "description": "the element to drag"],
+            "to_id": ["type": "integer"], "to_label": ["type": "string", "description": "the element to drop it on"]], ["label", "to_label"]),
         fn("press_keys", "Press a key or shortcut in the front app, e.g. cmd+t, ctrl+tab, escape, return, pagedown.",
            ["combo": ["type": "string"]], ["combo"]),
         fn("scroll", "Scroll the main area of the front window.",
@@ -208,6 +233,8 @@ enum Prompt {
         fn("read_page", "Get the full readable text of the front window/page, including parts scrolled out of view."),
         fn("wait", "Wait for a page or app to finish loading, then get the new screen.",
            ["seconds": ["type": "number"]], ["seconds"]),
+        fn("open_url", "Open a web address in a new tab of the browser in front, or of the default browser.",
+           ["url": ["type": "string"]], ["url"]),
         fn("open_app", "Launch or switch to an application by its English name (e.g. Safari, Finder, Notes).",
            ["name": ["type": "string"]], ["name"]),
         fn("quit_app", "Quit a running application by its name (e.g. Google Chrome, Safari, Notes).",

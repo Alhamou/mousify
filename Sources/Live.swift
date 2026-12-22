@@ -66,7 +66,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
     func sendText(_ text: String, turnComplete: Bool) {
         send(["clientContent": ["turns": [["role": "user", "parts": [["text": text]]]], "turnComplete": turnComplete]])
     }
-    func sendToolResponses(_ responses: [[String: Any]]) {
+    func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {      // after a question the model ends its turn by itself
         send(["toolResponse": ["functionResponses": responses]])
     }
 

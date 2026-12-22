@@ -19,6 +19,7 @@ final class UIModel: ObservableObject {
     @Published var mode: SafetyMode = SafetyMode.current
     @Published var engine: Engine = Engine.current
     @Published var lang: Lang = Lang.current
+    @Published var browser: Browser.App? = Browser.current
     var onEngine: ((Engine) -> Void)?
     var onDrag: ((Bool) -> Void)?             // true while the user drags the panel, false when they let go
     @Published var device = ""
@@ -84,6 +85,7 @@ struct PanelView: View {
     private var pill: some View {
         HStack(spacing: 12) {
             modeMenu
+            browserMenu
             center.frame(minWidth: 150, alignment: .center)
             iconButton(m.typing ? "keyboard.fill" : "keyboard", help: L("Type a command", "اكتب أمر")) {
                 m.typing.toggle(); m.onTypingChanged?(m.typing)
@@ -156,6 +158,22 @@ struct PanelView: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help(L("Safety mode and engine", "وضع الأمان والمحرك"))
+    }
+    /// The browser websites open in: its own icon, so one look tells which one it is.
+    private var browserMenu: some View {
+        Menu {
+            Section(L("Open websites in", "افتح المواقع بـ")) {
+                ForEach(Browser.installed, id: \.id) { b in
+                    Button { m.browser = b; Browser.choose(b) } label: {
+                        Label(b.name, systemImage: b == m.browser ? "checkmark" : "globe")
+                    }
+                }
+            }
+        } label: {
+            if let b = m.browser { Image(nsImage: b.icon) } else { Image(systemName: "globe").foregroundStyle(.white.opacity(0.85)) }
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(L("Default browser: ", "المتصفح الافتراضي: ") + (m.browser?.name ?? "-"))
     }
     private var modeColor: Color {
         switch m.mode {

@@ -108,6 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(mi)
         }
         menu.addItem(.separator())
+        let bh = NSMenuItem(title: L("Open websites in", "افتح المواقع بـ"), action: nil, keyEquivalent: ""); bh.isEnabled = false
+        menu.addItem(bh)
+        for b in Browser.installed {
+            let mi = item(b.name, #selector(setBrowser(_:)))
+            mi.representedObject = b.id; mi.image = b.icon
+            mi.state = b == Browser.current ? .on : .off
+            menu.addItem(mi)
+        }
         menu.addItem(.separator())
         let lh = NSMenuItem(title: L("Language", "اللغة"), action: nil, keyEquivalent: ""); lh.isEnabled = false
         menu.addItem(lh)
@@ -135,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc private func setEngine(_ sender: NSMenuItem) {
         agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
+    }
+    @objc private func setBrowser(_ sender: NSMenuItem) {
+        guard let b = Browser.installed.first(where: { $0.id == sender.representedObject as? String }) else { return }
+        Browser.choose(b); ui.browser = b; rebuildMenu()
     }
     @objc private func setLang(_ sender: NSMenuItem) {
         let l = Lang.allCases[sender.tag]
@@ -170,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         for mi in menu.items where mi.action == #selector(setMode(_:)) { mi.state = mi.tag == SafetyMode.current.rawValue ? .on : .off }
+        for mi in menu.items where mi.action == #selector(setBrowser(_:)) { mi.state = mi.representedObject as? String == Browser.current?.id ? .on : .off }
     }
 }
 

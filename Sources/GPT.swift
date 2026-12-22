@@ -77,13 +77,13 @@ final class GPTSession: NSObject, ModelSession, URLSessionWebSocketDelegate {
         if turnComplete { respond() }
     }
 
-    func sendToolResponses(_ responses: [[String: Any]]) {
+    func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {
         for r in responses {
             let out = (try? JSONSerialization.data(withJSONObject: r["response"] ?? [:])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             send(["type": "conversation.item.create",
                   "item": ["type": "function_call_output", "call_id": r["id"] as? String ?? "", "output": out]])
         }
-        respond()
+        if wait { lock.lock(); busy = false; lock.unlock() } else { respond() }
     }
 
     private func respond() {

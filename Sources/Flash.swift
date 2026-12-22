@@ -20,7 +20,8 @@ protocol ModelSession: AnyObject {
     func close()
     func sendAudio(_ pcm: Data)
     func sendText(_ text: String, turnComplete: Bool)
-    func sendToolResponses(_ responses: [[String: Any]])
+    /// The results of the model's calls. `wait`: the last call was a question, so the next turn is the user's.
+    func sendToolResponses(_ responses: [[String: Any]], wait: Bool)
 }
 
 extension LiveSession: ModelSession {}
@@ -142,7 +143,7 @@ final class FlashSession: ModelSession {
         }
     }
 
-    func sendToolResponses(_ responses: [[String: Any]]) {
+    func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {
         q.async { [self] in
             guard !closed else { return }
             let parts: [[String: Any]] = responses.map { r in
@@ -152,7 +153,7 @@ final class FlashSession: ModelSession {
                 return ["functionResponse": fr]
             }
             history.append(["role": "user", "parts": parts])
-            generate(appendPending: false)
+            if wait { busy = false } else { generate(appendPending: false) }      // after a question: listen, don't think on
         }
     }
 
@@ -205,15 +206,29 @@ final class FlashSession: ModelSession {
             "generationConfig": ["thinkingConfig": ["thinkingLevel": Config.flashThinking]],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        send(data, attempt: 1)
+    }
+
+    /// One request; a busy server or a short network drop is tried again instead of losing the user's task.
+    private func send(_ body: Data, attempt: Int) {
         var req = URLRequest(url: URL(string: "\(Config.apiBase)/v1beta/models/\(Config.flashModel):generateContent")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        req.httpBody = data
-        req.timeoutInterval = 60
+        req.httpBody = body
+        req.timeoutInterval = 30
         let t0 = Date()
         let t = URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
-            self?.q.async { self?.received(data, resp as? HTTPURLResponse, err, since: t0) }
+            self?.q.async {
+                guard let self, !self.closed else { return }
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if attempt < 3, err != nil || code == 429 || code >= 500 {
+                    Log.d("  flash: \(err?.localizedDescription ?? "HTTP \(code)"), trying again")
+                    self.q.asyncAfter(deadline: .now() + (attempt == 1 ? 0.6 : 2)) { if !self.closed { self.send(body, attempt: attempt + 1) } }
+                    return
+                }
+                self.received(data, resp as? HTTPURLResponse, err, since: t0)
+            }
         }
         task = t
         t.resume()

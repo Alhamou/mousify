@@ -33,7 +33,8 @@ final class Agent {
 
     // task state: work queue
     private var map: ScreenMap?
-    private var lastClicked: Item?             // work queue: for learning what an unnamed icon does
+    private var lastItem: Item?                // work queue: the item of the last click or typing
+    private var pressedInVain: AXUIElement?    // work queue: pressed a moment ago, and nothing on screen changed
     private var lastSentHash: Int?
     private var taskActive = false
     private var steps = 0
@@ -79,6 +80,7 @@ final class Agent {
     private var awaitingReply = false          // main: the last task ended with ask; keep its session for the reply
     private var waitingForReply = false        // work: same, read where the model's calls arrive
     private var ignoredWhileWaiting = 0        // work: calls the model made anyway while it should wait
+    private var carriedOn = false              // work: this task already survived one dropped connection
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -157,7 +159,7 @@ final class Agent {
             let m = refreshMap(send: false)
             var ctx = ""
             if let m {
-                if m.hash != lastSentHash { ctx = m.text + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
+                if m.hash != lastSentHash { ctx = m.text + Screen.glance(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
             }
             live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
         }
@@ -294,29 +296,47 @@ final class Agent {
         guard gen == sessionGen else { return }
         live?.close(); live = nil
         Log.d("live: closed (\(why ?? "-"))")
-        work.async { [self] in
-            if taskActive { endTask("session closed", recycle: false) }
-            else { DispatchQueue.main.async { [self] in resetPhase() } }
-        }
         let reason = why ?? ""
+        var refused = reason.contains("1007") || reason.contains("1008") || reason.contains("flash 4")
         // the speech word list is new: if the Live setup is refused, drop it once and carry on without it
         if Engine.current == .live, !Config.vocabulary.isEmpty, reason.contains("1007") || reason.lowercased().contains("vocabulary") {
-            Config.vocabRejected = true
+            Config.vocabRejected = true; refused = false
             Log.d("live: setup refused with the word list, retrying without it")
-            if listening { ensureSession() }
-            return
         }
-        let normal = reason.contains("goAway") || reason.contains(" 1000")
-        if !normal {
+        let asked = ui.phase == .working && !ui.heard.isEmpty          // a request that got no call yet counts, too
+        work.async { [self] in
+            let go = !refused && (taskActive ? !carriedOn && !cancelled : asked)
+            if go { beginTask(); carriedOn = true } else if taskActive { endTask("session closed", recycle: false) }
+            DispatchQueue.main.async { [self] in if go { carryOn() } else { afterClose(reason, refused) } }
+        }
+    }
+
+    private func afterClose(_ reason: String, _ refused: Bool) {
+        resetPhase()
+        if !(reason.contains("goAway") || reason.contains(" 1000") || Config.vocabRejected && !refused && reason.contains("1007")) {
             failures = failures.filter { Date().timeIntervalSince($0) < 30 } + [Date()]
-            let msg = reason.contains("1007") || reason.contains("1008") ? L("The model refused the session: ", "النموذج رفض الجلسة: ") + reason.prefix(120) : L("Connection to the model dropped", "انقطع الاتصال بالنموذج")
-            ui.show(.error, msg)
+            ui.show(.error, refused ? L("The model refused the session: ", "النموذج رفض الجلسة: ") + reason.prefix(120) : L("Connection to the model dropped", "انقطع الاتصال بالنموذج"))
         }
         if listening {
             if failures.count >= 3 { stopListening(); ui.show(.error, L("The connection keeps dropping. Try again later", "الاتصال عم ينقطع. جرّب بعد شوي")); return }
             ensureSession()
         } else if ui.phase != .idle {
             ui.phase = .idle
+        }
+    }
+
+    /// The connection dropped in the middle of a request: open a new one and go on from the screen as it is now.
+    private func carryOn() {
+        let command = ui.heard
+        ensureSession()
+        guard live != nil else { work.async { self.endTask("session closed", recycle: false) }; return }
+        work.async { [self] in
+            guard taskActive, let m = refreshMap(send: false) else { return }
+            Log.d("  (carrying on in a new session)")
+            lastSentHash = m.hash
+            live?.sendText(m.text + Screen.glance(m) + "\n\nThe connection dropped in the middle of a request. Go on from this screen; don't repeat what is done.\n"
+                + (intent.isEmpty ? "" : "goal: \(intent)\n") + (doneWhen.isEmpty ? "" : "done when: \(doneWhen)\n")
+                + (trace.isEmpty ? "" : "done so far: \(trace.joined(separator: " → "))\n") + "COMMAND: " + command, turnComplete: true)
         }
     }
 
@@ -349,13 +369,14 @@ final class Agent {
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
-        tokensOut = 0; callLog = []; guards = []; endCall = ""
+        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
     private func endTask(_ why: String, recycle: Bool = true) {
         guard taskActive else { return }
         taskActive = false
+        Actions.unpark()
         if recycle { sessionGen += 1 }      // retire the session now: calls still queued for it must not run
         let result = lastResult; lastResult = ""
         let did = trace, meant = intent, item = opened
@@ -452,7 +473,7 @@ final class Agent {
         let m = Screen.build(app)
         map = m
         if send, m.hash != lastSentHash {
-            live?.sendText(m.text, turnComplete: false)
+            live?.sendText(m.text + Screen.glance(m), turnComplete: false)
             lastSentHash = m.hash
             Log.d("screen → \(app.localizedName ?? "?"): \(m.items.count) items, \(m.text.count / 4) tok, \(m.buildMs) ms")
         }
@@ -462,7 +483,6 @@ final class Agent {
     // MARK: - function calls (work)
 
     private func handle(_ calls: [LiveSession.Call], gen: Int) {
-        lastClicked = nil
         guard gen == sessionGen else { Log.d("  (ignored \(calls.count) call(s) from a finished session)"); return }
         if waitingForReply && !taskActive {
             // the model's turn after an ask: it must wait for the user, not act on its own
@@ -473,7 +493,7 @@ final class Agent {
                 DispatchQueue.main.async { [self] in closeSession(); ensureSession() }
                 return
             }
-            live?.sendToolResponses(calls.map { response($0, ["error": "wait for the user's reply to your question before doing anything"]) })
+            live?.sendToolResponses(calls.map { response($0, ["error": "wait for the user's reply to your question before doing anything"]) }, wait: true)
             return
         }
         if !taskActive { beginTask() }
@@ -503,6 +523,8 @@ final class Agent {
                 skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then call again."
                 continue
             }
+            lastItem = nil
+            let before = map?.hash
             let (firstResult, s) = perform(c)
             var result = firstResult
             settle = max(settle, s)
@@ -515,7 +537,7 @@ final class Agent {
                 continue
             }
             if c.args["finish"] as? Bool == true, result["error"] == nil {
-                if let why = finishBlocked(s) {
+                if let why = finishBlocked(s, c, before) {
                     Log.d("  ⛔ finish ignored (\(why.tag))"); guards.append("finish ignored: " + why.tag)
                     result["note"] = why.message
                 } else {
@@ -533,45 +555,37 @@ final class Agent {
             if let ask = askResponse, gen == sessionGen {
                 // keep this session for the reply: answer every call of the turn so the model can end its turn and wait
                 waitingForReply = true; ignoredWhileWaiting = 0
-                live?.sendToolResponses(responses + [ask])
+                live?.sendToolResponses(responses + [ask], wait: true)
                 endTask("asked", recycle: false); return
             }
             endTask("done"); return
         }
         if settle != .none, !cancelled, !responses.isEmpty {
-            let before = lastSentHash
-            let oldPhotos = (map?.items ?? []).filter { $0.role == "img" && $0.label.hasPrefix("photo ") }
-            let m = settledMap(settle, previous: before)
+            let old = map
+            let m = settledMap(settle, previous: lastSentHash)
             var last = responses.removeLast()
             var r = last["response"] as? [String: Any] ?? [:]
-            if let m, m.hash != before { r["screen"] = m.text; lastSentHash = m.hash; unchangedRun = 0 }
-            else {
+            if let m, m.hash != lastSentHash {
+                r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0; pressedInVain = nil
+                if let old, let what = m.changes(since: old) {
+                    r["changed"] = what; Log.d("  📐 \(what)")
+                    // the unnamed icon just pressed did that: remember it, so it shows as icon:zoom-in / icon:zoom-out next time
+                    if let it = lastItem, it.label == "icon", let zoom = what.range(of: "zoomed (in|out)", options: .regularExpression) {
+                        Screen.learn(m.app, at: it.center, name: what[zoom].hasSuffix("in") ? "zoom-in" : "zoom-out")
+                    }
+                }
+            } else {
                 r["screen"] = "unchanged"; unchangedRun += 1
+                pressedInVain = lastItem?.el
                 if unchangedRun >= 2 {
                     r["warning"] = "\(unchangedRun) actions in a row had no visible effect. Don't repeat them and don't wander " +
                         "(back, reload, side menus): answer with what you found so far, or ask the user."
                     guards.append("no-effect warning")
+                } else if lastItem != nil {
+                    r["warning"] = "nothing changed on screen. If it should have, click it once more: the second click uses the real mouse."
                 }
             }
-            // say plainly when a photo got bigger or smaller (zoom buttons often have no name)
-            if let m {
-                let notes: [String] = m.items.compactMap { n in
-                    guard n.role == "img", n.label.hasPrefix("photo "),
-                          let o = oldPhotos.min(by: { hypot($0.center.x - n.center.x, $0.center.y - n.center.y) < hypot($1.center.x - n.center.x, $1.center.y - n.center.y) }),
-                          hypot(o.center.x - n.center.x, o.center.y - n.center.y) < 40 else { return nil }
-                    let a0 = o.rect.width * o.rect.height, a1 = n.rect.width * n.rect.height
-                    guard a0 > 0, abs(a1 - a0) / a0 > 0.05 else { return nil }
-                    return "photo \(n.id) got \(a1 > a0 ? "BIGGER (zoomed in)" : "SMALLER (zoomed out)"): \(Int(o.rect.width))x\(Int(o.rect.height)) → \(Int(n.rect.width))x\(Int(n.rect.height))"
-                }
-                if !notes.isEmpty {
-                    r["change"] = notes.joined(separator: "; "); Log.d("  📐 " + notes.joined(separator: "; "))
-                    // the icon just pressed did that: remember it, so it shows as icon:zoom-in / icon:zoom-out next time
-                    if notes.count == 1, let it = lastClicked, it.label == "icon" {
-                        Screen.learn(m.app, at: it.center, name: notes[0].contains("BIGGER") ? "zoom-in" : "zoom-out")
-                    }
-                }
-            }
-            Log.d("  screen after: \(m.map { $0.hash != before ? "changed, \($0.items.count) items, \($0.text.count / 4) tok" : "unchanged" } ?? "none")")
+            Log.d("  screen after: \(m.map { r["screen"] as? String != "unchanged" ? "changed, \($0.items.count) items, \($0.text.count / 4) tok, \($0.buildMs) ms" : "unchanged" } ?? "none")")
             last["response"] = r
             responses.append(last)
         }
@@ -583,13 +597,13 @@ final class Agent {
             responses.append(last)
         }
         guard gen == sessionGen else { return }
-        live?.sendToolResponses(responses)
+        live?.sendToolResponses(responses, wait: false)
     }
 
     // MARK: - understanding before acting (work)
 
     /// Calls that change something on screen. The first one of a request must say what the model understood.
-    private static let changing: Set<String> = ["click", "type_text", "press_keys", "open_app", "quit_app"]
+    private static let changing: Set<String> = ["click", "type_text", "press_keys", "drag", "open_url", "open_app", "quit_app"]
 
     /// Take what the model declared about the request (first call: intent, kind, done_when; target whenever it is given).
     private func noteUnderstanding(_ c: LiveSession.Call) {
@@ -615,7 +629,7 @@ final class Agent {
                     "Before the first action of a request, say what you understood: fill intent, kind, target and done_when " +
                     "on this call (done_when = what must be true on screen, or what must be answered, at the end). Then call it again.")
         }
-        if ["click", "type_text", "press_keys", "open_app"].contains(c.name), target.lowercased().contains("unclear"),
+        if ["click", "type_text", "press_keys", "open_app", "open_url", "drag"].contains(c.name), target.lowercased().contains("unclear"),
            guards.filter({ $0.hasPrefix("unclear target") }).count < 2 {
             return ("unclear target",
                     "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, " +
@@ -631,7 +645,7 @@ final class Agent {
     }
 
     /// finish=true ends the task without looking at the screen again. Refuse it where that hides the result.
-    private func finishBlocked(_ s: Settle) -> (tag: String, message: String)? {
+    private func finishBlocked(_ s: Settle, _ c: LiveSession.Call, _ before: Int?) -> (tag: String, message: String)? {
         if isQuestion, refusals < 2 {
             refusals += 1
             return ("question", "Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.")
@@ -640,7 +654,21 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
+        if c.name == "click", let before, !reacts(before, within: 0.7) {
+            return ("no effect", "Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.")
+        }
         return nil
+    }
+
+    /// Whether the screen shows something else than before, within a moment.
+    private func reacts(_ before: Int, within seconds: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            usleep(90_000)
+            guard let app = Screen.targetApp() else { return true }
+            if Screen.build(app).hash != before { return true }
+        } while Date() < end
+        return false
     }
 
     /// How sure the words alone make it that the user asked a question (the answer must be shown, not just a page opened).
@@ -676,11 +704,12 @@ final class Agent {
     /// changing (Facebook), waits far too long. So: poll until two reads in a row match, within a time budget.
     private func settledMap(_ s: Settle, previous: Int?) -> ScreenMap? {
         let start = Date()
-        if s == .nav, let app = map?.app {
-            Screen.waitForPage(app, previousURL: map?.url, timeout: 3)
+        if s == .app { usleep(400_000) }
+        if s >= .nav, let app = Screen.targetApp(), s == .nav || Browser.isOne(app) {
+            Screen.waitForPage(app, previousURL: map?.app == app ? map?.url : nil, timeout: 3)
             usleep(120_000)
-        } else {
-            usleep(s == .app ? 400_000 : 150_000)
+        } else if s < .nav {
+            usleep(150_000)
         }
         let polled = Date()
         // light: a menu or sheet appears within ~1 s; nav/app: a single-page app keeps building after "loaded"
@@ -730,11 +759,21 @@ final class Agent {
             }
             return (["page": t], .none)
 
+        case "open_url":
+            guard let url = Browser.address(a["url"] as? String ?? "") else {
+                return (["error": "not a web address. To search the web open https://www.google.com/search?q=words"], .none)
+            }
+            let front = Screen.targetApp().flatMap { Browser.isOne($0) ? $0.bundleURL : nil }       // in a browser: stay in it
+            guard let browser = front ?? Browser.current?.url else { return (["error": "no browser found"], .none) }
+            status(L("Opening ", "عم افتح ") + (url.host ?? ""))
+            return Browser.open(url, in: browser) ? (["result": "opened \(url.absoluteString) in \(browser.deletingPathExtension().lastPathComponent)"], .app)
+                : (["error": "\(browser.lastPathComponent) did not open it"], .none)
+
         case "open_app":
             let name = a["name"] as? String ?? ""
             status(L("Opening ", "عم افتح ") + name)
-            let (r, _) = Actions.openApp(name)
-            return (["result": r], .app)
+            let (r, opened) = Actions.openApp(name)
+            return opened == nil ? (["error": r], .none) : (["result": r], .app)
 
         case "quit_app":
             let name = a["name"] as? String ?? ""
@@ -745,35 +784,52 @@ final class Agent {
             return (r.hasPrefix("no running") || r.hasPrefix("could not") ? ["error": r] : ["result": r], .app)
 
         case "click":
-            guard let m = map, let it = resolve(a, in: m) else { return (["error": "no element with that id/label on the current screen"], .none) }
+            guard let m = map else { return (["error": "no window"], .none) }
+            let (found, why) = resolve(a, in: m)
+            guard let found else { return (["error": why], .none) }
             let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
-            let risk = Safety.risk(of: it.label)
-            if !gate(risk, L("Click “\(short(it.label))”", "بدي اكبس «\(short(it.label))»"), app: m.app, at: it.center) { return declined() }
-            status(L("Clicking “\(short(it.label, 28))”", "عم اكبس «\(short(it.label, 28))»"))
+            let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))
+            if !gate(Safety.risk(of: found.label), L("Click “\(what)”", "بدي اكبس «\(what)»"), app: m.app, at: found.center) { return declined() }
+            status(L("Clicking “\(short(found.label, 28))”", "عم اكبس «\(short(found.label, 28))»"))
+            guard let it = stillThere(found, a, m) else { return (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light) }
+            lastItem = it
             point(at: it.center)
             Actions.activate(m.app)
-            let how = Actions.click(it, double: double, right: right)
-            lastClicked = it
-            return (["result": "\(how) \(it.role) \"\(it.label)\""], it.role == "link" || double ? .nav : .light)
+            // pressed a moment ago and nothing happened: some controls only react to a real mouse
+            let again = pressedInVain.map { CFEqual($0, it.el) } ?? false
+            var how = through { Actions.click(it, double: double, right: right, real: again) }
+            if how == "pressed", ["menu", "toggle"].contains(it.role), !reacts(m.hash, within: 0.45) { how = through { Actions.click(it, real: true) } }
+            return (["result": "\(how) \(it.name)"], it.role == "link" || double ? .nav : .light)
 
         case "type_text":
             let text = a["text"] as? String ?? ""
             let submit = a["submit"] as? Bool ?? false
-            let m = map
-            let it = (a["id"] != nil || a["label"] != nil) ? m.flatMap { resolve(a, in: $0) } : nil
-            if (a["id"] != nil || a["label"] != nil) && it == nil { return (["error": "no element with that id/label on the current screen"], .none) }
-            let label = it?.label ?? focusedLabel(m)
-            if Safety.looksSecret(label) { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
-            let risk = Safety.risk(typing: text, into: label, submit: submit)
-            if let app = m?.app ?? Screen.targetApp(),
+            var it: Item?
+            if a["id"] != nil || a["label"] != nil {
+                guard let m = map else { return (["error": "no window"], .none) }
+                let (found, why) = resolve(a, in: m)
+                guard let found else { return (["error": why], .none) }
+                it = found
+            }
+            let field = it ?? map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }
+            if field?.role == "password" || Safety.looksSecret(field?.label ?? "") { return (["error": "this looks like a password/code field: ask the user to type it"], .none) }
+            let risk = Safety.risk(typing: text, into: field?.label ?? "", submit: submit)
+            if let app = map?.app ?? Screen.targetApp(),
                !gate(risk, L("Type “\(short(text))”", "بدي اكتب «\(short(text))»") + (submit ? L(" and press Enter", " واكبس Enter") : ""), app: app, at: it?.center) {
                 return declined()
             }
             status(L("Typing", "عم اكتب"))
-            if let it { point(at: it.center) }
-            if let app = m?.app ?? Screen.targetApp() { Actions.activate(app) }
-            let r = Actions.type(text, into: it, submit: submit)
-            var out: [String: Any] = ["result": r]
+            if let found = it, let m = map {
+                guard let now = stillThere(found, a, m) else { return (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light) }
+                it = now
+                point(at: now.center)
+            }
+            if let app = map?.app ?? Screen.targetApp() { Actions.activate(app) }
+            lastItem = it
+            let r = through { Actions.type(text, into: it, submit: submit) }
+            if let problem = r.problem { return (["error": problem], .light) }
+            var out: [String: Any] = ["result": r.how]
+            if let now = r.shows { out["field_shows"] = now }
             if let it {
                 typedInto[it.id, default: 0] += 1
                 if typedInto[it.id]! >= 3 {
@@ -782,6 +838,19 @@ final class Agent {
                 }
             }
             return (out, submit ? .nav : .light)
+
+        case "drag":
+            guard let m = map else { return (["error": "no window"], .none) }
+            let (from, why) = resolve(a, in: m)
+            let (to, whyTo) = resolve(["id": a["to_id"], "label": a["to_label"]].compactMapValues { $0 }, in: m)
+            guard let from, let to else { return (["error": from == nil ? why : whyTo], .none) }
+            if !gate(Safety.risk(of: to.label), L("Drag “\(short(from.label))” to “\(short(to.label))”", "بدي اسحب «\(short(from.label))» على «\(short(to.label))»"), app: m.app, at: from.center) { return declined() }
+            status(L("Dragging", "عم اسحب"))
+            lastItem = from
+            point(at: from.center)
+            Actions.activate(m.app)
+            through { Actions.drag(from: from.center, to: to.center) }
+            return (["result": "dragged \(from.name) onto \(to.name)"], .light)
 
         case "press_keys":
             let combo = a["combo"] as? String ?? ""
@@ -826,15 +895,18 @@ final class Agent {
     private func describe(_ c: LiveSession.Call) -> String? {
         let a = c.args
         func q(_ k: String) -> String { "«\(String(describing: a[k] ?? "").prefix(70))»" }
+        func target() -> String { lastItem.map { "«\($0.label.prefix(60))»" + ($0.place.isEmpty ? "" : " of «\($0.place)»") } ?? q("label") }
         switch c.name {
         case "click":
             let how = (a["double"] as? Bool == true) ? "opened" : (a["right"] as? Bool == true) ? "right-clicked" : "clicked"
             let win = map.flatMap { m in m.text.range(of: "window=\"").map { r in m.text[r.upperBound...].prefix { $0 != "\"" } } }
-            let line = "\(how) \(q("label"))" + (win.map { " in \(map?.app.localizedName ?? "") window «\($0.prefix(50))»" } ?? "")
+            let line = "\(how) \(target())" + (win.map { " in \(map?.app.localizedName ?? "") window «\($0.prefix(50))»" } ?? "")
             if how == "opened" { opened = String(line.dropFirst(7)) }
             return line
         case "type_text":
-            return "typed \(q("text"))" + ((a["label"] as? String).map { " into «\($0.prefix(40))»" } ?? "") + ((a["submit"] as? Bool == true) ? " + Enter" : "")
+            return "typed \(q("text"))" + (lastItem == nil ? "" : " into \(target())") + ((a["submit"] as? Bool == true) ? " + Enter" : "")
+        case "drag": return "dragged \(target()) onto \(q("to_label"))"
+        case "open_url": return "opened \(a["url"] ?? "")"
         case "press_keys": return "keys \(a["combo"] ?? "")"
         case "open_app": return "switched to \(a["name"] ?? "")"
         case "quit_app": return "quit \(a["name"] ?? "")"
@@ -911,32 +983,52 @@ final class Agent {
         return ok && !cancelled
     }
 
-    /// id → element, verified against the label the model copied (models sometimes swap ids).
-    private func resolve(_ a: [String: Any], in m: ScreenMap) -> Item? {
+    /// The element the model means: by id when the label it copied fits, else by label (and the row or card it named),
+    /// also where the page is scrolled away. nil comes with the reason, in words the model can act on.
+    private func resolve(_ a: [String: Any], in m: ScreenMap) -> (Item?, String) {
+        func low(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         let id = (a["id"] as? Int) ?? (a["id"] as? Double).map(Int.init) ?? (a["id"] as? String).flatMap { Int($0) }
         let byId = id.flatMap { i in m.items.first { $0.id == i } }
-        guard let raw = a["label"] else { return byId }
-        let want = "\(raw)".lowercased().trimmingCharacters(in: .whitespaces)
-        if want.isEmpty { return byId }
-        func matches(_ it: Item) -> Bool { let l = it.label.lowercased(); return l == want || l.hasPrefix(want + "=") || l.hasPrefix(want + " [") }
-        if let it = byId, matches(it) || it.label.lowercased().contains(want) { return it }
-        let fixed = m.items.first(where: matches)
-            ?? byId.flatMap { $0.label.lowercased().contains(want) ? $0 : nil }
-            ?? m.items.first { $0.label.lowercased().contains(want) }
-        if let f = fixed, f.id != byId?.id { Log.d("  🔧 id \(id ?? -1) → \(f.id) (label «\(want)»)") }
-        if let f = fixed { return f }
-        // the id's element has another label and nothing matches: clicking it would hit the wrong control
-        func base(_ l: String) -> Substring { l.lowercased().prefix { $0 != "=" } }
-        // unnamed element, a longer label than the screen's, or a field whose value changed since: trust the id
-        if let it = byId, it.label.isEmpty || want.contains(it.label.lowercased()) || base(it.label) == base(want) { return it }
-        if let it = byId { Log.d("  ✋ id \(it.id) is «\(it.label.prefix(40))», not «\(want.prefix(40))»: refused") }
-        return nil
+        let want = a["label"].map { low("\($0)") } ?? "", near = a["near"] as? String
+        if want.isEmpty { return (byId, "no element \(id ?? 0) on the current screen") }
+        // copied with or without its value and marks, or an unnamed one described in the model's own words
+        let fits = byId.map { $0.label.isEmpty || $0.label == "icon" || low($0.label).contains(want) || want.contains(low($0.label)) } ?? false
+        if let near, !near.isEmpty {
+            if fits, let it = byId, it.place.isEmpty || low(it.place).contains(low(near)) { return (it, "") }
+            if let it = m.tree.pick(want, near: near) ?? Screen.find(m.app, want, near: near) { return (it, "") }
+            return (nil, "no «\(want)» next to «\(near)» on this page")
+        }
+        if fits { return (byId, "") }
+        if let it = m.tree.pick(want) {
+            let twins = m.items.filter { $0.role == it.role && $0.label == it.label && !$0.place.isEmpty }
+            if twins.count > 1 { return (nil, "\(twins.count) elements are called «\(it.label)»: say which one with near, e.g. near=\"\(twins[0].place)\"") }
+            if let id { Log.d("  🔧 id \(id) → \(it.id) (label «\(want)»)") }
+            return (it, "")
+        }
+        if let it = Screen.find(m.app, want, near: nil) { Log.d("  🔭 \(it.name) is scrolled away"); return (it, "") }
+        let words = want.split(separator: " ").filter { $0.count > 2 }
+        let close = m.items.filter { i in !Screen.passive.contains(i.role) && words.contains { low(i.label).contains($0) } }.prefix(4).map(\.name)
+        return (nil, "nothing is called «\(want)» on this page" + (close.isEmpty ? "" : ". Close to it: " + close.joined(separator: ", ")))
+    }
+
+    /// The item as it is right now, scrolled into view. Pages rebuild their elements all the time: if this one is gone, its
+    /// successor with the same name takes its place, never whatever sits at the old spot.
+    private func stillThere(_ it: Item, _ a: [String: Any], _ m: ScreenMap) -> Item? {
+        if let now = Screen.reveal(it, in: m) { return now }
+        guard let fresh = refreshMap(send: false) else { return nil }
+        let same = fresh.items.filter { $0.role == it.role && $0.label == it.label }
+        return (same.first { $0.place == it.place } ?? (same.count == 1 ? same[0] : nil)).flatMap { Screen.reveal($0, in: fresh) }
+    }
+
+    /// Mousify's own panel can lie over the target: let the real mouse through it for a moment.
+    @discardableResult private func through<T>(_ act: () -> T) -> T {
+        DispatchQueue.main.sync { panel.panel.ignoresMouseEvents = true }
+        defer { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.panel.panel.ignoresMouseEvents = false } }
+        return act()
     }
 
     private func focusedLabel(_ m: ScreenMap?) -> String {
-        guard let m, let r = m.text.range(of: " focus=") else { return "" }
-        let id = Int(m.text[r.upperBound...].prefix { $0.isNumber }) ?? -1
-        return m.items.first { $0.id == id }?.label ?? ""
+        m.flatMap { m in m.items.first { $0.id == m.tree.focusedId }?.label } ?? ""
     }
 
     private func short(_ s: String, _ n: Int = 40) -> String { s.count > n ? String(s.prefix(n)) + "…" : s }
