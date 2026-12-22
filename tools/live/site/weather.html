@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Weather</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+// as real sites are written: "52°" and "Humidity: 50%" in pieces, a search box inside a nameless one, icons with ids that a program made up
+const CITY = { Damascus: [52, '50%', [[59, 40], [62, 41], [64, 45], [67, 47]]], Aleppo: [43, '61%', [[48, 33], [51, 35], [50, 36], [53, 38]]], Berlin: [36, '82%', [[39, 31], [38, 30], [41, 33], [40, 32]]] };
+const part = (t, size) => el('span', { style: `font-size:${size}px` }, t);
+const find = () => el('input', { role: 'combobox', 'aria-label': 'Search a city', autocomplete: 'off', onkeydown: e => {
+  const c = Object.keys(CITY).find(c => c.toLowerCase() === e.target.value.trim().toLowerCase()); if (e.key === 'Enter' && c) { Lab.put('city', c); draw(); } } });
+function draw() {
+  const city = Lab.S.city || 'Damascus', [now, wet, days] = CITY[city];
+  swap(document.body, topbar('Weather', [['Today', '/weather.html'], ['Maps', '/broken']]), el('main', {},
+    el('div', { role: 'combobox', 'aria-expanded': 'false', style: 'display:inline-block' }, find()),
+    el('button.icon', { id: 'kupr9ern7ry_2fro5wxd', onclick: () => Lab.put('unit', 'C') }, el('span', { 'aria-hidden': 'true', html: ICONS.settings })),
+    el('h1', {}, city), el('p', {}, part(now, 48), part('°', 48)), el('p', {}, el('span', {}, 'Humidity'), el('span', {}, ':'), ' ', el('b', {}, wet)),
+    el('div.row', {}, days.map(([high, low], i) => el('div.card', { style: 'text-align:center' }, el('div', {}, ['Tue', 'Wed', 'Thu', 'Fri'][i]), el('div', {}, part(high, 20), part('°', 20), ' ', part(low, 15), part('°', 15)))))));
+}
+Lab.boot(draw);
+</script></body></html>

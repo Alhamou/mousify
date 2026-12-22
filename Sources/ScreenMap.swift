@@ -66,10 +66,12 @@ enum AX {
         return AXUIElementCopyAttributeValue(e, a as CFString, &v) == .success ? v : nil
     }
     /// Several attributes in one message. Every single read is a round trip to the other app, so this is much faster.
-    static func many(_ e: AXUIElement, _ keys: [String]) -> [AnyObject?] {
+    /// `late`: the app was too busy to answer.
+    static func many(_ e: AXUIElement, _ keys: [String], late: UnsafeMutablePointer<Bool>? = nil) -> [AnyObject?] {
         var v: CFArray?
-        guard AXUIElementCopyMultipleAttributeValues(e, keys as CFArray, AXCopyMultipleAttributeOptions(), &v) == .success,
-              let a = v as? [AnyObject], a.count == keys.count else { return Array(repeating: nil, count: keys.count) }
+        let error = AXUIElementCopyMultipleAttributeValues(e, keys as CFArray, AXCopyMultipleAttributeOptions(), &v)
+        if error == .cannotComplete { late?.pointee = true }
+        guard error == .success, let a = v as? [AnyObject], a.count == keys.count else { return Array(repeating: nil, count: keys.count) }
         return a.map { x in
             if CFGetTypeID(x) == AXValueGetTypeID(), AXValueGetType(x as! AXValue) == .axError { return nil }   // it has no such attribute
             return x is NSNull ? nil : x
@@ -147,14 +149,15 @@ struct Node {
     let frame: CGRect?
     let name: String?                 // title, description, help or placeholder
     let value: AnyObject?
-    let enabled, selected, popup, invalid, required, busy: Bool
+    let enabled, selected, popup, invalid, required, busy, late: Bool
     let expanded: Bool?
     let url: String?                  // where a link goes
     let children: [AXUIElement]
 
     init(_ e: AXUIElement) {
-        let v = AX.many(e, Node.keys)
-        el = e
+        var slow = false
+        let v = AX.many(e, Node.keys, late: &slow)
+        el = e; late = slow
         role = v[0] as? String ?? ""; subrole = v[1] as? String ?? ""
         frame = AX.rect(v[2], v[3])
         name = AX.text(v[4]) ?? AX.text(v[5]) ?? AX.text(v[6]) ?? AX.text(v[7])
@@ -179,12 +182,13 @@ final class Walker {
     private(set) var view: CGRect?                                            // the part of the screen it shows in
     private(set) var focusedId: Int?
     private(set) var full = false                                             // stopped early: more than it may keep
+    private(set) var late = false                                             // the app was too busy to tell everything in time
     private var spans: [Range<Int>] = []                                      // the items inside each box
     private var chains: [[Int]] = []                                          // per item: its boxes, outermost first
     private var chain: [Int] = []
     private var links: [Int: String] = [:]                                    // index of a link: where it goes
     private var dialogBox: Int?, pageBox: Int?, pageRoot: Int?                 // pageRoot: the window around the page
-    private(set) var busy = false                                             // part of it is still loading: a spinner, "Loading…"
+    fileprivate(set) var busy = false                                         // part of it is still loading: a spinner, "Loading…"
     private var visited = 0
     private let pid: pid_t, focused: AXUIElement?, limit: Int, end: Date
 
@@ -195,9 +199,11 @@ final class Walker {
     /// With a clip only what is visible is kept; without one, everything.
     func walk(_ e: AXUIElement, clip: CGRect?, depth: Int = 0, scrolls: Bool = false) {
         if depth > 60 { return }
-        if visited > 12000 || items.count >= limit || Date() > end { full = true; return }
+        if visited > 12000 || items.count >= limit { full = true; return }
+        if Date() > end { late = true; busy = true; return }
         visited += 1
         let n = Node(e)
+        if n.late { late = true; busy = true; return }
         if let clip, let r = n.frame, r.width > 0, r.height > 0, !r.intersects(clip) {
             if scrolls, above.count + below.count < 120 { if r.minY >= clip.maxY { below.append(e) } else if r.maxY <= clip.minY { above.append(e) } }
             return
@@ -280,8 +286,29 @@ final class Walker {
             }
             return
         }
-        if it.role == "text", it.label.count > 2, items.suffix(3).contains(where: {
-            $0.label.count > it.label.count && $0.label.contains(it.label) && $0.rect.insetBy(dx: -3, dy: -3).contains(it.rect) }) { return }
+        if it.role == "text", items.suffix(3).contains(where: {
+            $0.label.count > it.label.count && (it.label.count > 2 || !Screen.passive.contains($0.role)) && $0.label.contains(it.label)
+                && $0.rect.insetBy(dx: -3, dy: -3).contains(it.rect) }) { return }
+        // pages draw "52°" or "Humidity: 50%" in pieces: put them together again, and leave out what only separates
+        if it.role == "text" {
+            if let i = items.indices.last, items[i].role == "text", items[i].label.count + it.label.count < 90, !items[i].label.contains(where: \.isLetter) || !it.label.contains(where: \.isLetter) {
+                let a = items[i].rect, b = it.rect, gap = max(a.minX, b.minX) - min(a.maxX, b.maxX), tall = max(a.height, b.height)
+                if abs(a.midY - b.midY) < tall / 2, gap > -3, gap < max(6, tall * 0.3) {
+                    items[i].label += (gap > 1.5 ? " " : "") + it.label
+                    items[i].rect = a.union(b)
+                    return
+                }
+            }
+            if it.label.allSatisfy({ " |()[]·•›»/:,;-–—".contains($0) }) { return }
+        }
+        // a field inside a nameless one: the inner one is the one to type into
+        if Screen.typed.contains(it.role), !it.label.isEmpty, let i = items.indices.last, items[i].label.isEmpty, Screen.typed.contains(items[i].role),
+           items[i].rect.insetBy(dx: -3, dy: -3).contains(it.rect) {
+            items[i] = Item(id: i + 1, role: it.role, label: it.label, value: it.value, marks: it.marks, rect: it.rect, el: it.el)
+            chains[i] = chain
+            if isFocused { focusedId = i + 1 }
+            return
+        }
         // a button inside a button of the same size is the same button (Safari's toolbar has three on top of each other)
         if !passive, let o = items.last, !Screen.passive.contains(o.role), let box = chains.last?.last, chain.contains(box),
            hypot(o.center.x - it.center.x, o.center.y - it.center.y) < 5, abs(o.rect.width - it.rect.width) < 12, !Screen.fields.contains(it.role) { return }
@@ -435,7 +462,7 @@ enum Screen {
     static func build(_ app: NSRunningApplication) -> ScreenMap {
         var m = look(app)
         if Browser.isOne(app), m.tree.page == nil, firstLook(app) {
-            let end = Date().addingTimeInterval(2.5)
+            let end = Date().addingTimeInterval(4)
             while m.tree.page == nil, Date() < end { usleep(100_000); m = look(app) }
             Log.d("  first look at \(app.localizedName ?? "the browser"): \(m.tree.page == nil ? "no page" : "page is there")")
         }
@@ -460,11 +487,15 @@ enum Screen {
             tree.walk(win, clip: screens)
             // sheets, popovers and menus that live in their own windows (e.g. open popup menus)
             for w in windows where !CFEqual(w, win) && AX.str(w, kAXSubroleAttribute) != "AXStandardWindow" { tree.walk(w, clip: screens) }
+            var loading = tree.late
             if let page = tree.page, let u = page.url {
                 url = u
                 header += " url=\(u.prefix(150))"
-                if tree.busy || (AX.attr(page.el, "AXLoaded") as? Bool) == false { header += " (still loading)" }
+                loading = loading || tree.busy || (AX.attr(page.el, "AXLoaded") as? Bool) == false
+            } else if tree.page == nil, Browser.isOne(app), tree.items.contains(where: { Screen.fields.contains($0.role) && $0.value.contains("://") }) {
+                loading = true; tree.busy = true                              // an address, but its page is not there yet
             }
+            if loading { header += " (still loading)" }
         }
         if let mb = AX.attr(ax, kAXMenuBarAttribute) { tree.walk(mb as! AXUIElement, clip: screens) }
         tree.finish()
@@ -522,30 +553,42 @@ enum Screen {
     /// A readable name for an icon-only control, from the CSS classes of it and its first few descendants
     /// (web pages only: AXDOMClassList). "lucide lucide-zoom-in" → "zoom-in", "fa-solid fa-plus" → "plus".
     static func iconName(_ e: AXUIElement) -> String? {
-        let prefixes = ["lucide-", "fa-", "bi-", "icon-", "mdi-", "ri-", "tabler-", "heroicon-", "ph-", "feather-", "glyphicon-", "material-icons-"]
-        let skip: Set<String> = ["solid", "regular", "light", "lg", "sm", "xs", "xl", "2x", "fw", "icon", "outline", "filled"]
+        let sets = ["lucide-", "fa-", "bi-", "icon-", "mdi-", "ri-", "tabler-", "heroicon-", "ph-", "feather-", "glyphicon-", "material-icons-"]
+        let skip: Set<String> = ["solid", "regular", "light", "lg", "sm", "xs", "xl", "2x", "fw", "outline", "filled", "only", "small", "large", "primary", "secondary"]
         var queue: [(AXUIElement, Int)] = [(e, 0)]; var seen = 0
         while let (n, d) = queue.first, seen < 12 {
             queue.removeFirst(); seen += 1
-            for c in (AX.attr(n, "AXDOMClassList") as? [String]) ?? [] {
+            let classes = (AX.attr(n, "AXDOMClassList") as? [String]) ?? []
+            for c in classes {
                 let low = c.lowercased()
-                if let p = prefixes.first(where: { low.hasPrefix($0) }) {
+                if let p = sets.first(where: { low.hasPrefix($0) }) {
                     let name = String(low.dropFirst(p.count))
-                    if !name.isEmpty, !skip.contains(name) { return name }
+                    if !name.isEmpty, !skip.contains(name), !dull.contains(name) { return name }
                 }
             }
-            if let id = AX.str(n, "AXDOMIdentifier"), id.count < 30 { return id }
-            // plain class names that say what the control does ("x", "close-btn", "zoomIn", "next")
-            let words = ["zoom", "plus", "minus", "close", "delete", "remove", "add", "edit", "next", "prev", "back", "left", "right",
-                         "up", "down", "download", "upload", "search", "menu", "more", "rotate", "reset", "fullscreen", "play", "pause", "copy", "share", "send", "save", "x"]
-            for c in (AX.attr(n, "AXDOMClassList") as? [String]) ?? [] where c.count <= 24 && !c.contains(":") {
-                let low = c.lowercased()
-                if low == "x" { return "close" }
-                if words.contains(where: { $0 != "x" && low.contains($0) }) { return low }
-            }
+            if let id = AX.str(n, "AXDOMIdentifier"), let name = saying(id) { return name }
+            if let c = classes.first(where: does) { return c.lowercased() == "x" ? "close" : c.lowercased() }
             if d < 3 { for k in AX.kids(n) { queue.append((k, d + 1)) } }
         }
         return nil
+    }
+    private static let dull: Set<String> = ["btn", "button", "icon", "link", "item", "div", "img", "svg", "wrapper", "container", "radix", "react", "mui", "headlessui", "ember"]
+    /// The words in an id or a class: "closeBtn", "close-btn" → close, btn.
+    private static func words(_ s: String) -> [String] {
+        s.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+    }
+    /// An id that says something about its element: "zoomIn", "up_51006486" → "up". Not one that a program made up: "radix-_r_b_", "kupr9ern7ry_2fro5wxd".
+    static func saying(_ id: String) -> String? {
+        guard id.count < 30, words(id).contains(where: { ($0.count > 2 || $0 == "up") && !dull.contains($0) }), id.range(of: "[a-zA-Z][0-9]+[a-zA-Z]+[0-9]+[a-zA-Z]", options: .regularExpression) == nil else { return nil }
+        return id.replacingOccurrences(of: "[-_:]*[0-9]+$", with: "", options: .regularExpression)
+    }
+    /// A class that says what its control does ("x", "close-btn", "zoomIn"), not only how it looks ("text-right", "btn-group", "bg-background").
+    static func does(_ c: String) -> Bool {
+        let deeds = ["zoom", "plus", "minus", "close", "delete", "remove", "add", "edit", "next", "prev", "back", "left", "right", "up", "down", "download", "upload", "search", "menu",
+                     "more", "rotate", "reset", "fullscreen", "play", "pause", "copy", "share", "send", "save"]
+        let all = words(c)
+        if c.count > 24 || c.contains(":") || all.contains(where: { ["text", "float", "pull", "border", "margin", "padding", "align", "justify", "rounded", "dropdown"].contains($0) }) { return false }
+        return all == ["x"] || all.contains { w in deeds.contains { $0 == w || $0.count > 4 && (w.hasPrefix($0) || w.hasSuffix($0)) } }
     }
 
     /// After a click/Enter in a browser: wait for navigation to start and the page to finish loading (max `timeout` s).

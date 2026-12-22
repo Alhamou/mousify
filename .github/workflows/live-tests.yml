@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   safari:
-    runs-on: macos-15-intel              # the Arm machines wait much longer for a free place
+    runs-on: ${{ matrix.os || 'macos-15-intel' }}      # the Arm machines wait much longer for a free place
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -23,7 +23,8 @@ jobs:
           - --engine live --shard 2/3
           - --engine live --shard 3/3
           - --engine flash pic talk mail rule
-          - --engine live --spoken orders talk pic rule
+        include:                         # the listening panel needs a graphics card, which the Intel machines don't have
+          - { run: --engine live --spoken orders talk pic rule, os: macos-15 }
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh

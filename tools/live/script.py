@@ -71,7 +71,7 @@ class Script:
             name, args = "done", {}
         if fresh:
             last = self.s.solve[min(number, len(self.s.solve) - 1)][-1]["do"]
-            args = {**args, "intent": self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done"}
+            args = {**args, "intent": self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done", "heard": self.s.say[number]}
         self.requests.append({"scenario": self.s.id, "contents": body["contents"], "expect": {"name": name, "args": args}})
         size = len(json.dumps(body, ensure_ascii=False))
         return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}", "name": name, "args": args}}]}}],
@@ -87,10 +87,13 @@ class Script:
 
     def read(self, contents):
         """Which command this is about, and the answer to our last call; keeps the newest screen."""
-        spoken, given = "", {}
+        spoken, given, voices, past = "", {}, 0, 0
         for turn in contents:
             for part in turn.get("parts", []):
                 text = part.get("text", "")
+                voices += part.get("inlineData", {}).get("mimeType", "").startswith("audio/")
+                if text.startswith("MEMORY"):
+                    past = text.count("user said: «")
                 if "SCREEN app=" in text:
                     self.look(text[text.index("SCREEN app="):].split("\n\nCOMMAND")[0])
                 if "COMMAND (" in text:
@@ -101,7 +104,7 @@ class Script:
                         self.picture = base64.b64decode(p["inlineData"]["data"])
         if str(given.get("screen", "")).startswith("SCREEN"):
             self.look(given["screen"])
-        return (self.s.say.index(spoken) if spoken in self.s.say else 0), given
+        return (past + voices - 1 if voices else self.s.say.index(spoken) if spoken in self.s.say else 0), given
 
     def look(self, screen):
         self.screen = screen

@@ -310,6 +310,8 @@ SCENARIOS = [
     S("live-moving-list", "/live.html?mode=shuffle", "تابع مايا صالح", [click("Follow", near="Maya Saleh"), done()], {"followed": ["Maya Saleh"]}),
     S("live-cookies", "/live.html?mode=cookies", "سكّر هالشباك بلا ما توافق على الكوكيز", [click("Only necessary"), done()], {"cookies": "rejected"}),
     S("live-feed", "/live.html?mode=feed", "احفظ الخبر رقم 20", [click("Save", near="Story 20:"), done()], {"saved": [20]}),
+    S("live-pieces", "/weather.html", "قديش الحرارة بدمشق يوم الخميس؟", [see("64°"), see("Humidity: 50%"), answer("الخميس 64 درجة")], says=r"64", never=("city", "unit")),
+    S("live-inner-field", "/weather.html", "شو الطقس هلق بحلب؟", [fill("Search a city", "Aleppo", submit=True), see("43°"), answer("هلق 43 درجة بحلب")], {"city": "Aleppo"}, says=r"43", never="unit"),
 
     # ---------------------------------------------------------------- the browser itself
     S("tab-new", "/docs.html", "افتح تاب جديد", [keys("cmd+t"), done()], {"hidden": True}, after="cmd+w"),

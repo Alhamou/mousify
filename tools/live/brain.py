@@ -147,7 +147,7 @@ def main():
     ap.add_argument("--show", action="store_true", help="print the steps of the passed ones, too")
     ap.add_argument("--bin", default=os.path.join(ROOT, "build/Mousify.app/Contents/MacOS/Mousify"))
     ap.add_argument("--prompt", help="a saved `Mousify --prompt` instead of asking the app")
-    ap.add_argument("--voice", nargs="?", const="/tmp/mousify-voice", help="Live models: say the commands instead of typing them; the speech is made once and kept in this folder")
+    ap.add_argument("--voice", nargs="?", const="/tmp/mousify-voice", help="say the commands instead of typing them; the speech is made once and kept in this folder")
     ap.add_argument("--pictures", action="store_true", help="let it look at the page as a picture, too")
     ap.add_argument("--out", help="write the results to this file")
     opt = ap.parse_args()

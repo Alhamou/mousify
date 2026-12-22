@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url), env = process.env;
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
 const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || 'script', LIVE = /live/.test(MODEL), SCRIPTED = MODEL.startsWith('script'), KEY = env.GEMINI_API_KEY || '';
 const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
-const VOICE = LIVE && env.BRAIN_VOICE, HOST = SCRIPTED ? BASE : 'https://generativelanguage.googleapis.com';
+const VOICE = env.BRAIN_VOICE, HOST = SCRIPTED ? BASE : 'https://generativelanguage.googleapis.com';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
@@ -29,8 +29,11 @@ function eyes() {
 
   // Screen.iconName: Safari doesn't show what is inside a button when it is aria-hidden, so only its own id and classes can tell
   const own = e => {
-    const l = [...e.classList].map(c => c.toLowerCase()), set = l.map(c => c.match(/^(?:lucide|fa|bi|mdi|icon)-([\w-]+)$/)?.[1]).find(Boolean);
-    return set || (e.id.length < 30 && e.id) || l.find(c => /zoom|plus|minus|close|delete|remove|add|edit|next|prev|back|left|right|up|down|search|menu|more|rotate|reset|play|pause|copy|share|send|save/.test(c)) || '';
+    const dull = /^(btn|button|icon|link|item|div|img|svg|wrapper|container|radix|react|mui|headlessui|ember)$/, words = s => s.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/\P{L}+/u).filter(Boolean);
+    const set = [...e.classList].map(c => c.toLowerCase().match(/^(?:lucide|fa|bi|mdi|icon)-([\w-]+)$/)?.[1]).find(n => n && !dull.test(n));
+    const id = e.id.length < 30 && words(e.id).some(w => (w.length > 2 || w === 'up') && !dull.test(w)) && !/[a-z]\d+[a-z]+\d+[a-z]/i.test(e.id) ? e.id.replace(/[-_:]*\d+$/, '') : '';
+    const does = c => { const l = words(c); return c.length <= 24 && !c.includes(':') && !l.some(w => /^(text|float|pull|border|margin|padding|align|justify|rounded|dropdown)$/.test(w)) && l.some(w => /^(zoom|plus|minus|close|delete|remove|add|edit|next|prev|back|left|right|up|down|download|upload|search|menu|more|rotate|reset|fullscreen|play|pause|copy|share|send|save)$|^(minus|close|delete|remove|download|upload|search|rotate|reset|fullscreen|pause|share)|(minus|close|delete|remove|download|upload|search|rotate|reset|fullscreen|pause|share)$/.test(w)); };
+    return set || id || [...e.classList].find(does)?.toLowerCase() || '';
   };
   // Screen.learnedName: an icon that was recognised on a picture and pressed keeps that name
   const learned = e => { const r = e.getBoundingClientRect(); return (window.__learned || []).findLast(n => Math.hypot(n.x - r.left - r.width / 2, n.y - r.top - r.height / 2) < 12)?.name || ''; };
@@ -76,7 +79,19 @@ function eyes() {
         if (!passive && PASSIVE.has(o.role)) { items[j] = it; chains[j] = [...chain]; }
         return;
       }
-      if (it.role === 'text' && it.label.length > 2 && items.slice(-3).some(o => o.label.length > it.label.length && o.label.includes(it.label) && holds(o.r, it.r))) return;
+      if (it.role === 'text' && items.slice(-3).some(o => o.label.length > it.label.length && (it.label.length > 2 || !PASSIVE.has(o.role)) && o.label.includes(it.label) && holds(o.r, it.r))) return;
+      const p = items.at(-1);
+      if (it.role === 'text') {                                                                                       // "52" "°", "Humidity" ":" "50%"
+        if (p?.role === 'text' && p.label.length + it.label.length < 90 && !(/\p{L}/u.test(p.label) && /\p{L}/u.test(it.label))) {
+          const gap = Math.max(p.r.left, it.r.left) - Math.min(p.r.right, it.r.right), tall = Math.max(p.r.height, it.r.height);
+          if (Math.abs((p.r.top + p.r.bottom - it.r.top - it.r.bottom) / 2) < tall / 2 && gap > -3 && gap < Math.max(6, tall * 0.3)) {
+            const left = Math.min(p.r.left, it.r.left), right = Math.max(p.r.right, it.r.right), top = Math.min(p.r.top, it.r.top), bottom = Math.max(p.r.bottom, it.r.bottom);
+            Object.assign(p, { label: p.label + (gap > 1.5 ? ' ' : '') + it.label, r: { left, right, top, bottom, width: right - left, height: bottom - top }, x: (left + right) / 2, y: (top + bottom) / 2 }); return;
+          }
+        }
+        if (/^[ |()[\]·•›»/:,;–—-]+$/.test(it.label)) return;
+      }
+      if (/^(input|search|textarea|combo)$/.test(it.role) && it.label && p && !p.label && /^(input|search|textarea|combo)$/.test(p.role) && holds(p.r, it.r)) { items[items.length - 1] = it; chains[items.length - 1] = [...chain]; return; }
       items.push(it); chains.push([...chain]);
     };
     const add = (what, r, el) => {
@@ -408,8 +423,15 @@ class Brain {
 }
 
 class Flash extends Brain {      // FlashSession: generateContent, always a function call
-  contents = []; pending = [];
+  contents = []; pending = []; heard = '';
   text(t) { this.pending.push({ text: t }); }
+  context(t) { this.text(t); }
+  /// As in the app: the screen and the sound go off together, once the user has stopped talking
+  async speak(text, screen) {
+    const pcm = Buffer.concat([Buffer.alloc(12800), await speech(text), Buffer.alloc(19200)]), h = Buffer.alloc(44); this.heard = ''; if (screen) this.text(screen);
+    h.write('RIFF'); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt32LE(0x10001, 20); h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt32LE(0x100002, 32); h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+    this.pending.push({ text: "The user's spoken request is in this audio:" }, { inlineData: { mimeType: 'audio/wav', data: Buffer.concat([h, pcm]).toString('base64') } });
+  }
   answer(responses) { this.contents.push({ role: 'user', parts: responses.map(({ call, response: { picture, ...response } }) => ({ functionResponse: { ...(call.id ? { id: call.id } : {}), name: call.name, response, ...(picture ? { parts: [{ inlineData: { mimeType: 'image/jpeg', data: picture }, mediaResolution: { level: `media_resolution_${env.BRAIN_PICTURE || 'low'}` } }] } : {}) } })) }); }
   async next() {
     if (this.pending.length) { this.contents.push({ role: 'user', parts: this.pending }); this.pending = []; }
@@ -417,7 +439,8 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
       toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING || 'low' } } };
     const o = await generate(MODEL, body, () => this.again++), parts = o.candidates?.[0]?.content?.parts || [];
     this.took(o.ms); this.count(o.usageMetadata); this.contents.push({ role: 'model', parts });
-    return { calls: parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })), said: wrote(o) };
+    const calls = parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })); this.heard ||= calls.map(c => c.args.heard).find(Boolean) || '';
+    return { calls, said: wrote(o) };
   }
   close() {}
 }
