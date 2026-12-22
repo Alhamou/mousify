@@ -31,12 +31,12 @@ enum Safety {
     // English words match as whole words ("post" ≠ "posts"); Arabic ones match anywhere.
     static let critical = ["delete", "remove", "trash", "erase", "discard", "uninstall", "wipe", "destroy",
                                    "empty trash", "pay", "buy", "purchase", "checkout", "place order", "order now", "transfer", "donate", "subscribe",
-                                   "حذف", "احذف", "إزالة", "ازالة", "أزل", "سلة", "تفريغ", "دفع", "ادفع", "شراء", "اشتر",
-                                   "اطلب", "تحويل", "حوّل", "اشتراك", "تبرع", "إلغاء الاشتراك"]
+                                   "حذف", "احذف", "إزالة", "ازالة", "أزل", "ازل", "سلة", "تفريغ", "دفع", "ادفع", "شراء", "اشتر", "اشتري",
+                                   "اطلب", "تحويل", "حوّل", "اشتراك", "اشترك", "تبرع", "إلغاء الاشتراك"]
     static let moderate = ["move", "cut", "send", "post", "publish", "share", "reply", "forward", "archive",
                                    "sign out", "log out", "logout", "install", "allow", "replace", "merge", "deploy", "push",
                                    "نقل", "انقل", "قص", "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "مشاركة", "شارك",
-                                   "الرد", "أرشف", "أرشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال"]
+                                   "الرد", "أرشف", "أرشفة", "ارشف", "ارشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال"]
     private static let light = ["save", "submit", "confirm", "ok", "apply", "continue", "sign in", "log in", "login",
                                 "sign up", "register", "create", "download", "upload", "close", "quit", "accept", "agree",
                                 "حفظ", "احفظ", "تأكيد", "أكد", "موافق", "متابعة", "تسجيل الدخول", "إنشاء", "تنزيل",
