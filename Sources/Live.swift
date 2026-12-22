@@ -25,7 +25,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
     private let lock = NSLock()
 
     func connect(apiKey: String, system: String, tools: [[String: Any]]) {
-        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
+        let url = URL(string: Config.apiBase.replacingOccurrences(of: "http", with: "ws", options: .anchored) + "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
         var req = URLRequest(url: url)
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         let t = session.webSocketTask(with: req)
@@ -34,7 +34,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         t.resume()
         let setup: [String: Any] = ["setup": [
             "model": "models/\(Config.model)",
-            "generationConfig": ["responseModalities": ["AUDIO"], "mediaResolution": "MEDIA_RESOLUTION_LOW"].merging(Config.thinking.map { ["thinkingConfig": ["thinkingLevel": $0]] } ?? [:]) { $1 } as [String: Any],
+            "generationConfig": ["responseModalities": ["AUDIO"]].merging(Config.thinking.map { ["thinkingConfig": ["thinkingLevel": $0]] } ?? [:]) { $1 } as [String: Any],
             "systemInstruction": ["parts": [["text": system]]],
             "tools": tools,
             "inputAudioTranscription": (Config.vocabulary.isEmpty ? [:] : ["customVocabulary": Config.vocabulary]) as [String: Any],
@@ -66,11 +66,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         send(["clientContent": ["turns": [["role": "user", "parts": [["text": text]]]], "turnComplete": turnComplete]])
     }
     func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {      // after a question the model ends its turn by itself
-        send(["toolResponse": ["functionResponses": responses.map { r in
-            var r = r      // a picture belongs to the response: sent as a video frame, the model answers without having seen it
-            if let jpeg = r.removeValue(forKey: "picture") as? Data { r["parts"] = [["inlineData": ["mimeType": "image/jpeg", "data": jpeg.base64EncodedString()]]] }
-            return r
-        }]])
+        send(["toolResponse": ["functionResponses": responses]])
     }
 
     private func send(_ obj: [String: Any], queueIfNotReady: Bool = true) {

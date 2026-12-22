@@ -2,6 +2,7 @@
 """Live browser tests: Mousify really drives the browser on a small test website, and the pages report what happened.
 
     python3 tools/live/run.py                       every scenario, decisions by the script (no key, no cost)
+    python3 tools/live/run.py --engine live         the same through the Fast engine instead of the Smart one; with --spoken: said, not typed
     python3 tools/live/run.py shop mail-reply       only these groups or scenarios
     python3 tools/live/run.py --brain live          decisions by the real model of an engine: live, flash or gpt
     python3 tools/live/run.py --brain flash --model gemini-helium
@@ -9,12 +10,14 @@
 It uses the screen, the keyboard and the pointer: leave the Mac alone until it ends. Safari is the default browser.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import time
+import wave
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -101,7 +104,7 @@ class Runner:
             if opt.model:
                 self.env[{"live": "MOUSIFY_MODEL", "flash": "MOUSIFY_FLASH_MODEL", "gpt": "MOUSIFY_GPT_MODEL"}[opt.brain]] = opt.model
         else:
-            self.env.update(MOUSIFY_ENGINE="flash", MOUSIFY_API_BASE=f"http://127.0.0.1:{PORT}", GEMINI_API_KEY="scripted")
+            self.env.update(MOUSIFY_ENGINE=opt.engine, MOUSIFY_API_BASE=f"http://127.0.0.1:{PORT}", GEMINI_API_KEY="scripted")
         self.traces = []
 
     # ---- the browser
@@ -140,6 +143,19 @@ class Runner:
 
     # ---- one scenario
 
+    def speech(self, words):
+        """The command as a sound file: for a real model the speech that brain.py has made, for the script just some sound."""
+        path = os.path.join(self.out, "command.wav")
+        if self.opt.brain:
+            with open(os.path.join(self.opt.spoken, hashlib.sha1(("only the words: " + words).encode()).hexdigest()[:12] + ".pcm"), "rb") as f:
+                sound = f.read()
+        else:
+            sound = (b"\x00\x10" * 40 + b"\x00\xf0" * 40) * 200
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+            w.writeframes(sound)
+        return path
+
     def play(self, s):
         opt, lab = self.opt, serve.lab
         script = None if opt.brain else Script(s)
@@ -151,7 +167,7 @@ class Runner:
         before = os.path.getsize(self.tasks) if os.path.exists(self.tasks) else 0
         env = {**self.env, "MOUSIFY_AUTO_APPROVE": "yes" if s.approve else "no", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
         try:
-            p = subprocess.run([opt.bin, "--text", " || ".join(s.say), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
+            p = subprocess.run([opt.bin, *(["--audio", self.speech(s.say[0])] if opt.spoken else ["--text", " || ".join(s.say)]), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             log = p.stdout.decode(errors="replace")
         except subprocess.TimeoutExpired as e:
@@ -218,8 +234,10 @@ def report(results):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("ids", nargs="*", help="scenarios or groups (default: all)")
+    ap.add_argument("--engine", choices=["flash", "live"], default="flash", help="the engine that the script's decisions go through")
     ap.add_argument("--brain", choices=["live", "flash", "gpt"], help="let this engine's real model decide (needs its API key)")
     ap.add_argument("--model", help="another model for that engine")
+    ap.add_argument("--spoken", nargs="?", const="/tmp/mousify-voice", help="Live engine: the command comes from the microphone (a real model needs brain.py's speech folder)")
     ap.add_argument("--pictures", action="store_true", help="let the model ask for a picture in every scenario, not only in the group pic")
     ap.add_argument("--browser", default="Safari")
     ap.add_argument("--shard", default="1/1", help="2/4 = the second quarter of the list")
@@ -231,7 +249,8 @@ def main():
     opt = ap.parse_args()
     if not os.access(opt.bin, os.X_OK):
         sys.exit("build first: ./build.sh")
-    picked = [s for s in SCENARIOS if (not opt.ids or s.id in opt.ids or s.group in opt.ids) and (opt.brain or s.solve is not None) and (opt.restart or not s.fresh)]
+    picked = [s for s in SCENARIOS if (not opt.ids or s.id in opt.ids or s.group in opt.ids) and (opt.brain or s.solve is not None) and (opt.restart or not s.fresh)
+              and not (opt.spoken and len(s.say) > 1)]
     k, n = map(int, opt.shard.split("/"))
     runner = Runner(opt)
     results = runner.run(picked[k - 1::n] * opt.repeat)

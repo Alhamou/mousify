@@ -10,9 +10,9 @@ import { createInterface } from 'node:readline';
 
 const require = createRequire(import.meta.url), env = process.env;
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
-const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || '', LIVE = /live/.test(MODEL), KEY = env.GEMINI_API_KEY || '';
+const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || 'script', LIVE = /live/.test(MODEL), SCRIPTED = MODEL.startsWith('script'), KEY = env.GEMINI_API_KEY || '';
 const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
-const VOICE = LIVE && env.BRAIN_VOICE, API = 'generativelanguage.googleapis.com';
+const VOICE = LIVE && env.BRAIN_VOICE, HOST = SCRIPTED ? BASE : 'https://generativelanguage.googleapis.com';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
@@ -276,7 +276,7 @@ class World {
       case 'click': {
         if (a.x !== undefined && a.y !== undefined) {      // a place on the picture: a seat, a pin on a map
           const on = this.map.items[a.id - 1], p = this.seen, r = p?.area && (!on || !p.uid || p.uid === on.uid) ? p.area : on && { x: on.x - on.w / 2, y: on.y - on.h / 2, w: on.w, h: on.h };
-          if (!r) return [{ error: 'x and y are a place on the picture you looked at last, and that one shows none: call look with an id or page=true first' }, 0];
+          if (!r) return [{ error: p && !p.area ? 'that was a sheet of cut-outs: click by the number above the one you want, as id, without x and y' : 'x and y are a place on the picture you looked at last: call look with an id or page=true first' }, 0];
           if (!gate(risk(a.label || ''))) return [{ declined: true }, 0];
           this.before = await this.snap(r, [], ''); await this.hand({ x: r.x + a.x / 1000 * r.w, y: r.y + a.y / 1000 * r.h }, a); return [{ result: `clicked at ${a.x},${a.y}` }, 1];
         }
@@ -348,10 +348,37 @@ function risk(label, dialog = '') {      // Safety.risk(of:dialog:)
 
 // ---------------------------------------------------------------- the brains
 
+/// generateContent, tried again while the server is busy; `ms` = how long the answer took
+async function generate(model, body, busy = () => {}) {
+  for (let n = 1; ; n++) {
+    const t0 = Date.now(), r = await fetch(`${HOST}/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(SCRIPTED ? {} : { 'x-goog-api-key': KEY }) }, body: JSON.stringify(body) }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: String(e) } }) }));
+    const o = await r.json().catch(() => ({})); if (r.ok) return { ...o, ms: Date.now() - t0 };
+    if (n === 6 || r.status && r.status !== 429 && r.status < 500) throw new Error(`${r.status} ${o.error?.message || ''}`.slice(0, 300));
+    busy(); await pause(1500 * n);
+  }
+}
+const wrote = o => (o.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+
 class Brain {
-  usage = { in: 0, cached: 0, out: 0 }; ms = 0; turns = 0; again = 0; slowest = 0;
-  took(t0) { const d = Date.now() - t0; this.ms += d; this.turns++; this.slowest = Math.max(this.slowest, d); }
-  count(u) { if (!u) return; this.usage.in += u.promptTokenCount || 0; this.usage.cached += u.cachedContentTokenCount || 0; this.usage.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0); }
+  usage = { in: 0, cached: 0, out: 0, heard: 0, spoken: 0 }; eyes = { looks: 0, ms: 0, in: 0, out: 0 }; ms = 0; turns = 0; again = 0; slowest = 0;
+  took(d) { this.ms += d; this.turns++; this.slowest = Math.max(this.slowest, d); }
+  count(u) {
+    if (!u) return; const sound = l => (l || []).filter(d => d.modality === 'AUDIO').reduce((n, d) => n + d.tokenCount, 0), n = this.usage;
+    n.in += u.promptTokenCount || 0; n.cached += u.cachedContentTokenCount || 0; n.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0);
+    n.heard += sound(u.promptTokensDetails); n.spoken += sound(u.responseTokensDetails);      // sound costs more than text
+  }
+  /// After a question the next word is the user's.
+  async rest(responses) { this.answer(responses); }
+  async settle() {}
+  /// Eyes.look: the Live engine gets words instead of the picture
+  async see({ result, picture }, question, sheet) {
+    const o = await generate(env.BRAIN_EYES || 'gemini-3.8-flash', { systemInstruction: { parts: [{ text: P.eyes }] },
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: picture }, mediaResolution: { level: 'media_resolution_low' } }, { text: `${result}\nQUESTION: ${question}` }] }],
+      generationConfig: { responseMimeType: 'application/json', responseSchema: P.eyesAnswer, thinkingConfig: { thinkingLevel: env.BRAIN_EYES_THINKING || 'low' } } }), u = o.usageMetadata || {}, e = this.eyes;
+    e.looks++; e.ms += o.ms; e.in += u.promptTokenCount || 0; e.out += (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0);
+    let say; try { say = JSON.parse(wrote(o)); } catch { return { error: "the picture couldn't be read: go by the text of the screen" }; }
+    return { result, seen: say.seen, ...(!sheet && say.point?.length === 2 ? { point: `x=${say.point[1]} y=${say.point[0]}` } : {}) };
+  }
 }
 
 class Flash extends Brain {      // FlashSession: generateContent, always a function call
@@ -362,41 +389,38 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
     if (this.pending.length) { this.contents.push({ role: 'user', parts: this.pending }); this.pending = []; }
     const body = { systemInstruction: { parts: [{ text: P.system + P.flashNote }] }, contents: this.contents, tools: P.flashTools.map(g => ({ functionDeclarations: g.functionDeclarations.map(({ behavior, ...d }) => d) })),
       toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING || 'low' } } };
-    const url = MODEL ? `https://${API}/v1beta/models/${MODEL}:generateContent` : `${BASE}/v1beta/models/script:generateContent`;
-    for (let n = 1; ; n++) {
-      const t0 = Date.now(), r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(MODEL ? { 'x-goog-api-key': KEY } : {}) }, body: JSON.stringify(body) }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: String(e) } }) }));
-      const o = await r.json().catch(() => ({}));
-      if (!r.ok) { if (n < 6 && (r.status === 0 || r.status === 429 || r.status >= 500)) { this.again++; await pause(1500 * n); continue; } throw new Error(`${r.status} ${o.error?.message || ''}`.slice(0, 300)); }
-      this.took(t0); this.count(o.usageMetadata);
-      const parts = o.candidates?.[0]?.content?.parts || []; this.contents.push({ role: 'model', parts });
-      return { calls: parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })), said: parts.filter(p => p.text && !p.thought).map(p => p.text).join('') };
-    }
+    const o = await generate(MODEL, body, () => this.again++), parts = o.candidates?.[0]?.content?.parts || [];
+    this.took(o.ms); this.count(o.usageMetadata); this.contents.push({ role: 'model', parts });
+    return { calls: parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })), said: wrote(o) };
   }
   close() {}
 }
 
 /// The words as 16 kHz speech, made once and then kept: people talk to Mousify, and the way it hears them is part of the test.
+/// The voice reads out everything it gets, a wish about how to say it, too: so it gets nothing but the command.
 async function speech(text) {
-  mkdirSync(VOICE, { recursive: true }); const file = `${VOICE}/${createHash('sha1').update(text).digest('hex').slice(0, 12)}.pcm`; if (existsSync(file)) return readFileSync(file);
-  const how = /[\u0600-\u06ff]/.test(text) ? 'in the Arabic of Damascus, the way people talk to a friend, at a normal pace' : 'casually, at a normal pace';
-  const r = await fetch(`https://${API}/v1beta/models/gemini-3.8-flash-tts:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify({ contents: [{ parts: [{ text: `Say this ${how}: ${text}` }] }],
-    generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } }) });
-  const o = await r.json(), d = o.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData; if (!d) throw new Error('no speech: ' + JSON.stringify(o.error || o).slice(0, 200));
-  const b = Buffer.from(d.data, 'base64'), from = new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1))), k = +(/rate=(\d+)/.exec(d.mimeType)?.[1] || 24000) / 16000;
-  const to = Int16Array.from({ length: Math.floor((from.length - 1) / k) }, (_, i) => { const x = i * k, n = Math.floor(x); return from[n] + (from[n + 1] - from[n]) * (x - n); });
-  writeFileSync(file, Buffer.from(to.buffer)); return Buffer.from(to.buffer);
+  mkdirSync(VOICE, { recursive: true }); const file = `${VOICE}/${createHash('sha1').update('only the words: ' + text).digest('hex').slice(0, 12)}.pcm`; if (existsSync(file)) return readFileSync(file);
+  for (let n = 1; ; n++) {
+    const o = await generate('gemini-3.8-flash-tts', { contents: [{ parts: [{ text }] }], generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } } } });
+    const d = o.candidates?.[0]?.content?.parts?.find(p => p.inlineData)?.inlineData; if (!d) throw new Error('no speech: ' + JSON.stringify(o).slice(0, 200));
+    const b = Buffer.from(d.data, 'base64'), from = new Int16Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~1))), k = +(/rate=(\d+)/.exec(d.mimeType)?.[1] || 24000) / 16000;
+    const to = Int16Array.from({ length: Math.floor((from.length - 1) / k) }, (_, i) => { const x = i * k, n = Math.floor(x); return from[n] + (from[n + 1] - from[n]) * (x - n); });
+    if (to.length / 16000 < 3 + text.length / 6) { writeFileSync(file, Buffer.from(to.buffer)); return Buffer.from(to.buffer); }
+    if (n === 3) throw new Error(`${Math.round(to.length / 16000)} s of speech for «${text}»: that is not only these words`);
+  }
 }
 
 class Live extends Brain {       // LiveSession: one WebSocket per command
-  queue = []; wake = null; heard = '';
+  queue = []; wake = null; heard = ''; owed = false;
   constructor() {
     super();
     this.open = new Promise((ok, no) => {
-      const ws = this.ws = new WebSocket(env.BRAIN_LIVE_URL || `wss://${API}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, { headers: { 'x-goog-api-key': KEY } });
+      const ws = this.ws = new WebSocket(`${HOST.replace('http', 'ws')}/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`, { headers: { 'x-goog-api-key': KEY } });
       ws.binaryType = 'arraybuffer';
-      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], mediaResolution: 'MEDIA_RESOLUTION_LOW', ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, inputAudioTranscription: env.BRAIN_WORDS === '0' || !P.vocabulary ? {} : { customVocabulary: P.vocabulary }, outputAudioTranscription: {},
+      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, inputAudioTranscription: env.BRAIN_WORDS === '0' || !P.vocabulary ? {} : { customVocabulary: P.vocabulary }, outputAudioTranscription: {},
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 850, prefixPaddingMs: 120 }, turnCoverage: 'TURN_INCLUDES_ONLY_ACTIVITY' }, contextWindowCompression: { triggerTokens: 20000, slidingWindow: { targetTokens: 8000 } } } });
-      ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.count(m.usageMetadata); this.heard += m.serverContent?.inputTranscription?.text || ''; if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.queue.push(m); this.wake?.(); } };
+      ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.heard += m.serverContent?.inputTranscription?.text || '';
+        if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.owed = true; this.queue.push(m); this.wake?.(); } if (m.usageMetadata) { this.owed = false; this.count(m.usageMetadata); } };
       ws.onclose = e => { this.queue.push({ closed: `${e.code} ${e.reason}` }); this.wake?.(); no(new Error(`${e.code} ${e.reason}`.slice(0, 300))); };
       ws.onerror = () => {};
     });
@@ -413,19 +437,29 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
   }
   parts = [];
   text(t) { this.parts.push({ text: t }); }
-  answer(responses) { this.given = responses.map(({ call, response: { picture, ...response } }) => ({ id: call.id, name: call.name, response, ...(picture ? { parts: [{ inlineData: { mimeType: 'image/jpeg', data: picture } }] } : {}) })); }
+  answer(responses) { this.send({ toolResponse: { functionResponses: responses.map(({ call, response }) => ({ id: call.id, name: call.name, response })) } }); }
+  async message(secs) {
+    for (const end = Date.now() + secs * 1000; !this.queue.length;) { if (Date.now() > end) return { closed: `silent for ${secs} s` }; await Promise.race([new Promise(r => { this.wake = r; }), pause(end - Date.now() + 5)]); }
+    return this.queue.shift();
+  }
   async next() {
     await this.open; const t0 = Date.now(); let said = '';
-    if (this.given) { this.send({ toolResponse: { functionResponses: this.given } }); this.given = null; }
     if (this.parts.length) { this.send({ clientContent: { turns: [{ role: 'user', parts: this.parts }], turnComplete: true } }); this.parts = []; }
     for (;;) {
-      while (!this.queue.length) await Promise.race([new Promise(r => { this.wake = r; }), pause(30000).then(() => this.queue.push({ closed: 'silent for 30 s' }))]);
-      const m = this.queue.shift(); said += m.serverContent?.outputTranscription?.text || '';
+      const m = await this.message(30); said += m.serverContent?.outputTranscription?.text || '';
       if (m.closed) throw new Error(m.closed);
-      if (m.toolCall) { this.took(t0); return { calls: m.toolCall.functionCalls.map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
-      if (m.serverContent?.turnComplete) { this.took(t0); return { calls: [], said }; }
+      if (m.toolCall || m.serverContent?.turnComplete) { this.took(Date.now() - t0); return { calls: (m.toolCall?.functionCalls || []).map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
     }
   }
+  async rest(responses) {
+    this.answer(responses);
+    for (let calls = 0; calls < 2;) {
+      const m = await this.message(6); if (m.closed || m.serverContent?.turnComplete) return;
+      if (m.toolCall) { calls++; this.answer(m.toolCall.functionCalls.map(call => ({ call, response: { error: "wait for the user's reply to your question before doing anything" } }))); }
+    }
+  }
+  /// What the last answer cost is told a moment after it.
+  async settle() { for (let i = 0; this.owed && i < 30; i++) await pause(100); }
   close() { clearInterval(this.mic); this.ws.close(); }
 }
 
@@ -459,26 +493,28 @@ class Agent {
   async command(say, approve) {
     const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set() };
     if (!this.brain) {
-      this.brain = MODEL && LIVE ? new Live() : new Flash(); this.sent = '';
+      this.brain = LIVE ? new Live() : new Flash(); this.sent = '';
       const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
       if (note) if (VOICE) { await this.brain.open; this.brain.context(note); } else this.brain.text(note);
     }
     w.seen = null; const m = await w.look(); t.pages.add(m.url); const arabic = /[\u0600-\u06ff]/.test(say);
-    const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again };
+    const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, looked = { ...b.eyes };
     if (VOICE) await b.speak(say, m.text === this.sent ? '' : m.text + m.glance);
     else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
     this.sent = m.text; const t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
-      const { calls, said } = await this.brain.next();
+      const { calls, said } = await b.next(); if (said) t.trail.push(`(aloud) ${said.trim()}`);
       if (VOICE && !t.steps) { t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
       if (!calls.length) {
         if (!t.steps && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
-        t.end = said ? 'talked' : 'nothing'; t.result = said; break;
+        if (said) { t.end = /[?؟]$/.test(said.trim()) ? 'ask' : 'answer'; t.result = `you ${t.end}ed: ${said.trim()}`; t.guards.push('talked'); } else t.end = 'nothing';      // the app shows what was said
+        break;
       }
       if (idle++ > 40) { t.end = 'limit'; break; }
       await this.handle(calls, t, approve);
     }
-    const u = this.brain.usage; t.tokens = { in: u.in - before.in, cached: u.cached - before.cached, out: u.out - before.out }; t.secs = (Date.now() - t0) / 1000;
+    t.secs = (Date.now() - t0) / 1000; await b.settle(); const since = (now, was) => Object.fromEntries(Object.keys(now).map(k => [k, now[k] - was[k]]));
+    t.tokens = since(b.usage, before); t.eyes = since(b.eyes, looked);
     t.model = { ms: b.ms - before.ms, turns: b.turns - before.turns, again: b.again - before.again, slowest: b.slowest };
     if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
     await pause(250); const now = await w.look();
@@ -498,14 +534,15 @@ class Agent {
       if (no) { t.guards.push(no[0]); t.trail.push(`${c.name} ${short} ⛔ ${no[0]}`); reply({ error: no[1] }); skip = 'skipped: an earlier call in this turn was refused. Fix that first, then call again.'; continue; }
       if (['answer', 'ask', 'done'].includes(c.name)) {
         t.end = c.name; t.result = c.name === 'done' ? t.result || 'done' : `you ${c.name === 'ask' ? 'asked' : 'answered'}: ${String(a.text || '').trim()}`; t.trail.push(`${c.name} ${a.text || ''}`);
-        if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); this.brain.answer(out); }
+        if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); await this.brain.rest(out); }
         return;
       }
-      w.last = null; w.before = null; const was = w.map; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; w.before = null; const was = w.map; let [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      if (LIVE && r.picture) r = await this.brain.see(r, a.question || t.target, !w.seen.area);
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
       if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
-      t.trail.push(`${c.name} ${short} → ${(r.error ? 'ERROR ' + r.error : r.result || 'page').slice(0, 140)}`);
+      t.trail.push(`${c.name} ${short} → ${(r.error ? 'ERROR ' + r.error : r.seen ? `${r.seen} ${r.point || ''}` : r.result || 'page').slice(0, 200)}`);
       if (!r.error && !['read_page', 'wait', 'look'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
       settle = Math.max(settle, s);
       if (a.finish === true && !r.error) {
@@ -521,7 +558,7 @@ class Agent {
     if (settle) {
       const old = w.map, m = await this.settled(settle, old, settle > 1 || !!w.last), clicked = last.name === 'click', still = clicked ? m.gist === old.gist : m.text === this.sent;
       const look = still ? await w.newLook() : null, icon = w.last?.label === 'icon' && w.seen && !w.seen.area && last.args.label;
-      if (look) { end.look = 'it looks different now: see the picture'; end.picture = look.jpeg; w.seen = look; t.trail.push('   = it looks different now'); }
+      if (look) { end.look = 'it looks different now'; if (!LIVE) { end.look += ': see the picture'; end.picture = look.jpeg; w.seen = look; } t.trail.push('   = it looks different now'); }
       if (m.text !== this.sent) {
         end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
         if (still && !look && w.last) end.warning = 'about the click itself: ' + this.noEffect;

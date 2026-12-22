@@ -9,26 +9,19 @@ permissions:
 concurrency:
   group: live-${{ github.sha }}
 jobs:
-  hands:
-    runs-on: ${{ matrix.os }}
+  safari:
+    runs-on: macos-15-intel              # the Arm machines wait much longer for a free place
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15-intel]
-        shard: [1]
+        run:                             # everything through the default engine; what differs through the other one, and spoken
+          - --engine live --shard 1/3
+          - --engine live --shard 2/3
+          - --engine live --shard 3/3
+          - --engine flash pic talk mail
+          - --engine live --spoken mail orders talk pic
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
-      - name: explore
-        if: matrix.shard == 1
-        continue-on-error: true
-        timeout-minutes: 8
-        run: |
-          swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14" $(ls Sources/*.swift | grep -v main.swift) tools/live/explore/main.swift -o /tmp/explore 2>&1 | grep -v warning | head -60
-          python3 tools/live/serve.py >/dev/null 2>&1 &
-          sleep 1; /tmp/explore "$PWD/build/Mousify.app/Contents/MacOS/Mousify"
-          kill %1; osascript -e 'quit app "Safari"'; sleep 2
-      - run: >
-          python3 tools/live/run.py --restart --show all --out "$RUNNER_TEMP/live"
-          shop-max-price shop-sort shop-colour video fly set pic ui orders-next-one bill
+      - run: python3 tools/live/run.py --restart --out "$RUNNER_TEMP/live" ${{ matrix.run }}

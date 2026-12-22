@@ -5,6 +5,8 @@ test is scored on the outcome and not on what the model says it did.
 
     python3 tools/live/serve.py            # browse the pages by hand at http://localhost:8765/
 """
+import base64
+import hashlib
 import json
 import os
 import socketserver
@@ -71,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.headers.get("Upgrade", "").lower() == "websocket" and self.lab.model:       # Mousify's Fast engine, sent here by MOUSIFY_API_BASE
+            return self.live()
         u = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/api/state":
@@ -97,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
             return self.reply({"error": "bad json"}, code=400)
-        if self.path.startswith("/v1beta/models/") and self.lab.model:       # Mousify's Smart engine, sent here by MOUSIFY_API_BASE
+        if self.path.startswith("/v1beta/models/") and self.lab.model:       # the Smart engine, and the eyes of the Fast one
             return self.reply(self.lab.model(body))
         if self.path == "/api/put":
             self.lab.put(body.get("run"), body["k"], body["v"])
@@ -106,6 +110,68 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return self.reply({"error": "not found"}, code=404)
         self.reply({"ok": True})
+
+
+    def live(self):
+        """The Live API, as far as Mousify needs it: a WebSocket with the same scripted model behind it."""
+        key = hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.send_response(101)
+        for name, value in (("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", base64.b64encode(key).decode())):
+            self.send_header(name, value)
+        self.end_headers()
+        self.close_connection = True
+        tools, contents, parts, quiet = [], [], [], None                                    # quiet: ms since the last sound; None while nobody talks
+        for m in self.messages():
+            think = False
+            if "setup" in m:
+                tools = m["setup"]["tools"]
+                self.message({"setupComplete": {}})
+            elif "realtimeInput" in m:                                                      # the microphone: any sound is the scenario's command
+                sound = base64.b64decode(m["realtimeInput"]["audio"]["data"])
+                if any(sound):
+                    if quiet is None:
+                        self.message({"voiceActivity": {"type": "ACTIVITY_START"}})
+                    quiet = 0
+                elif quiet is not None:
+                    quiet += len(sound) / 32
+                    if quiet > 850:
+                        quiet, words, think = None, self.lab.model.s.say[0], True
+                        self.message({"serverContent": {"inputTranscription": {"text": words}}})
+                        self.message({"voiceActivity": {"type": "ACTIVITY_END"}})
+                        parts.append({"text": "COMMAND (spoken): " + words})
+            elif "clientContent" in m:
+                parts += [p for turn in m["clientContent"]["turns"] for p in turn["parts"]]
+                think = m["clientContent"].get("turnComplete")
+            elif "toolResponse" in m:
+                parts = [{"functionResponse": r} for r in m["toolResponse"]["functionResponses"]]
+                think = parts[-1]["functionResponse"]["name"] != "ask"
+                if not think:                                                               # the next word is the user's
+                    self.message({"serverContent": {"turnComplete": True}})
+            if think:
+                contents.append({"role": "user", "parts": parts})
+                parts, answer = [], self.lab.model({"contents": contents, "tools": tools})
+                contents.append(answer["candidates"][0]["content"])
+                used = answer["usageMetadata"]
+                self.message({"toolCall": {"functionCalls": [p["functionCall"] for p in contents[-1]["parts"]]}})
+                self.message({"usageMetadata": {"promptTokenCount": used["promptTokenCount"], "responseTokenCount": used["candidatesTokenCount"]}})
+
+    def messages(self):
+        data = b""
+        while len(head := self.rfile.read(2)) == 2 and head[0] & 15 != 8:                   # 8: closed
+            size = head[1] & 127
+            if size > 125:
+                size = int.from_bytes(self.rfile.read(2 if size == 126 else 8), "big")
+            mask, body = self.rfile.read(4), self.rfile.read(size)
+            if head[0] & 15 > 2:                                                            # a ping
+                continue
+            data += bytes(b ^ mask[i & 3] for i, b in enumerate(body))
+            if head[0] & 128:
+                yield json.loads(data)
+                data = b""
+
+    def message(self, m):
+        data = json.dumps(m, ensure_ascii=False).encode()
+        self.wfile.write(b"\x81" + (bytes([len(data)]) if len(data) < 126 else b"\x7e" + len(data).to_bytes(2, "big") if len(data) < 65536 else b"\x7f" + len(data).to_bytes(8, "big")) + data)
 
 
 class Server(ThreadingHTTPServer):

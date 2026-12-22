@@ -1,6 +1,6 @@
-"""A model that always decides right: it plays a scenario's `solve` steps through Mousify's Smart engine.
+"""A model that always decides right: it plays a scenario's `solve` steps through one of Mousify's engines.
 
-Mousify sends it the same generateContent requests a real model gets, and it answers with the same function calls. It only
+Mousify sends it the same requests a real model gets (serve.py), and it answers with the same function calls. It only
 knows what Mousify tells it: an element that is not in the SCREEN text can't be clicked. So when a scenario fails here, the
 eyes (ScreenMap) or the hands (Actions) are to blame, not the understanding.
 """
@@ -49,7 +49,7 @@ class Script:
         self.s = scenario
         self.players = {}                 # command number -> generator
         self.screen, self.page, self.items, self.away = "", "", [], ""
-        self.picture = None               # the last picture it was given
+        self.picture, self.words = None, ""      # the last picture it was given, and what is written on it
         self.trouble = None               # why the script could not go on
         self.requests = []                # (what the model saw, what it should do): replayed against real models
         self.tools = {}
@@ -57,6 +57,8 @@ class Script:
     # ---- the conversation
 
     def __call__(self, body):
+        if "tools" not in body:
+            return self.eyes(body)
         self.tools = {f["name"]: f for g in body.get("tools", []) for f in g.get("functionDeclarations", [])}
         number, given = self.read(body["contents"])
         fresh = number not in self.players
@@ -73,6 +75,13 @@ class Script:
         size = len(json.dumps(body, ensure_ascii=False))
         return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}", "name": name, "args": args}}]}}],
                 "usageMetadata": {"promptTokenCount": size // 4, "candidatesTokenCount": 30}}
+
+    def eyes(self, body):
+        """The Live engine gets no pictures: it asks about them, and is told what is there and where."""
+        picture, ask = body["contents"][0]["parts"]
+        self.picture, self.words = base64.b64decode(picture["inlineData"]["data"]), ask["text"].partition("\nwords:\n")[2]
+        return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps({"seen": "what was asked", "point": [250, 750]})}]}}],
+                "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 20}}
 
     def read(self, contents):
         """Which command this is about, and the answer to our last call; keeps the newest screen."""
@@ -171,12 +180,15 @@ class Script:
 
     def do_look(self, st):
         """A picture of everything without a name, or of the whole page; what is written on it must be readable, too."""
-        self.picture = None
-        given = yield from self.call("look", {"page": True} if st["page"] else {})
+        self.picture, self.words, asking = None, "", "question" in self.tools["look"]["parameters"]["properties"]
+        given = yield from self.call("look", {**({"page": True} if st["page"] else {}), **({"question": "what is there?"} if asking else {})})
+        words = given.get("words", self.words)
         if not self.picture:
             raise Lost("look brought no picture")
-        if st["reads"] and "words" in given and not re.search(st["reads"], given["words"]):
-            raise Lost(f"the words on the picture miss /{st['reads']}/: {given['words'][:200]}")
+        if asking and (given.get("seen") != "what was asked" or st["page"] and given.get("point") != "x=750 y=250"):
+            raise Lost(f"what the eyes said got lost: {given}")
+        if st["reads"] and words and not re.search(st["reads"], words):
+            raise Lost(f"the words on the picture miss /{st['reads']}/: {words[:200]}")
 
     def do_point(self, st):
         """Clicks the n-th patch of a colour on the picture, from left to right."""

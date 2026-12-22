@@ -461,10 +461,11 @@ final class Agent {
     private func turnComplete(_ gen: Int) {
         guard gen == sessionGen else { return }
         askedModel = nil
-        let s = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !s.isEmpty && !finishedByModel {
-            // the model talked instead of calling answer: show it rather than lose it
-            DispatchQueue.main.async { self.ui.show(.answer, s) }
+        let s = said.trimmingCharacters(in: .whitespacesAndNewlines), talked = !s.isEmpty && !finishedByModel
+        let asks = talked && (s.hasSuffix("?") || s.hasSuffix("؟"))
+        if talked {      // instead of calling answer or ask: show it rather than lose it, and keep the session for the reply to a question
+            Log.d("  💬 (aloud) \(s)")
+            DispatchQueue.main.async { self.ui.show(asks ? .question : .answer, s) }
         }
         said = ""
         let nudge = "(You ended your turn without calling any function, so the user saw nothing. Handle the request now " +
@@ -472,7 +473,8 @@ final class Agent {
         if taskActive {
             if steps == 0 && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); askedModel = Date(); return }
             if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) } }
-            endTask(finishedByModel ? "done" : "turn complete")
+            if talked { endCall = asks ? "ask" : "answer"; guards.append("talked"); lastResult = "you \(asks ? "asked" : "answered"): \(s)" }
+            endTask(asks ? "asked" : finishedByModel ? "done" : "turn complete", recycle: !asks)
         } else {
             DispatchQueue.main.async { [self] in
                 if awaitingReply { return }              // the ask's turn ending: keep the session for the reply
@@ -491,6 +493,7 @@ final class Agent {
                     if memory.count > 6 { memory.removeFirst() }
                 }
                 if ui.phase == .working || ui.phase == .hearing { ui.phase = listening ? .listening : .idle; ui.heard = "" }
+                if asks { awaitingReply = true; return }
                 closeSession(); ensureSession()
             }
         }
@@ -601,7 +604,8 @@ final class Agent {
             let look = still ? newLook() : nil, icon = lastItem?.label == "icon" ? lastItem : nil
             var name = seen?.isSheet == true ? atPress?.called ?? "" : ""                                       // what the model saw in that icon
             if let look {
-                last["picture"] = look.jpeg; seen = look; r["look"] = "it looks different now: see the picture"
+                r["look"] = "it looks different now" + (Engine.current.sees ? ": see the picture" : "")
+                if Engine.current.sees { last["picture"] = look.jpeg; seen = look }
                 Log.d("  👁 it looks different now (\(look.jpeg.count / 1024) KB)")
             }
             if let m, m.hash != lastSentHash {
@@ -831,6 +835,11 @@ final class Agent {
             guard let picture else { return (["error": why], .none) }
             seen = picture
             Log.d("  👁 \(picture.about): \(picture.jpeg.count / 1024) KB")
+            if !Engine.current.sees {
+                let (told, read, wrote) = Eyes.look(at: picture, a["question"] as? String ?? target)
+                tokensIn += read; tokensOut += wrote
+                return (told, .none)
+            }
             return (["result": picture.about, "picture": picture.jpeg].merging(picture.words.isEmpty ? [:] : ["words": picture.words]) { a, _ in a }, .none)
 
         case "open_url":
@@ -863,7 +872,8 @@ final class Agent {
             if let x = Agent.number(a["x"]), let y = Agent.number(a["y"]) {        // a place on the picture: a seat, a pin on a map
                 let on = Agent.number(a["id"]).flatMap { i in m.items.first { Double($0.id) == i } }
                 guard let p = Look.point(x, y, on: seen, or: on, page: m.tree.page?.el) else {
-                    return (["error": "x and y are a place on the picture you looked at last, and that one shows none: call look with an id or page=true first"], .none)
+                    return (["error": seen?.isSheet == true ? "that was a sheet of cut-outs: click by the number above the one you want, as id, without x and y"
+                        : "x and y are a place on the picture you looked at last: call look with an id or page=true first"], .none)
                 }
                 let what = short("\(a["label"] ?? "")")
                 if !gate(Safety.risk(of: what), L("Click “\(what)”", "بدي اكبس «\(what)»"), app: m.app, at: p) { return declined() }

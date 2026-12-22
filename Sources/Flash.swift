@@ -68,6 +68,8 @@ enum Engine: String, CaseIterable {
     var model: String {
         switch self { case .live: return Config.model; case .flash: return Config.flashModel; case .gpt: return Config.gptModel }
     }
+    /// Whether the model looks at pictures itself; for Live, Eyes does (Look.swift).
+    var sees: Bool { self != .live }
     var symbol: String {
         switch self { case .live: return "bolt"; case .flash: return "brain"; case .gpt: return "sparkles" }
     }
@@ -214,14 +216,8 @@ final class FlashSession: ModelSession {
 
     /// One request; a busy server or a short network drop is tried again instead of losing the user's task.
     private func send(_ body: Data, attempt: Int) {
-        var req = URLRequest(url: URL(string: "\(Config.apiBase)/v1beta/models/\(Config.flashModel):generateContent")!)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        req.httpBody = body
-        req.timeoutInterval = 30
         let t0 = Date()
-        let t = URLSession.shared.dataTask(with: req) { [weak self] data, resp, err in
+        let t = URLSession.shared.dataTask(with: FlashSession.request(Config.flashModel, body, apiKey)) { [weak self] data, resp, err in
             self?.q.async {
                 guard let self, !self.closed else { return }
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -235,6 +231,17 @@ final class FlashSession: ModelSession {
         }
         task = t
         t.resume()
+    }
+
+    /// One generateContent request, for the Smart engine and for Eyes.
+    static func request(_ model: String, _ body: Data, _ key: String) -> URLRequest {
+        var req = URLRequest(url: URL(string: "\(Config.apiBase)/v1beta/models/\(model):generateContent")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+        req.httpBody = body
+        req.timeoutInterval = 30
+        return req
     }
 
     private func received(_ data: Data?, _ resp: HTTPURLResponse?, _ err: Error?, since t0: Date) {
