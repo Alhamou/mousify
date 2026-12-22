@@ -175,6 +175,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 python3 tools/live/run.py                  # Mousify drives Safari with a scripted model: tests its eyes and hands, no API key
 python3 tools/live/run.py --brain live     # the same with the real model of an engine: live, flash or gpt
 python3 tools/live/brain.py --chrome --model gemini-3.8-flash shop orders     # only the understanding, in a hidden browser
+python3 tools/live/brain.py --chrome --model gemini-3.8-live --voice talk     # the same, with the commands spoken instead of typed
 ```
 
 `run.py` uses the real screen and pointer, so leave the Mac alone while it runs. GitHub runs it on every pull request. `brain.py` needs Node and `playwright-core`, runs many commands at once, and prints what the round cost.
