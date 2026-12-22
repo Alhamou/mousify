@@ -718,7 +718,7 @@ final class Agent {
     // MARK: - understanding before acting (work)
 
     /// Calls that change something on screen. The first one of a request must say what the model understood.
-    private static let changing: Set<String> = ["click", "type_text", "press_keys", "drag", "open_url", "open_app", "quit_app"].union(filing)
+    private static let changing: Set<String> = filing.union(["click", "type_text", "press_keys", "drag", "open_url", "open_app", "quit_app"])
     /// Screenshots, folders and files (Capture, Files).
     private static let filing: Set<String> = ["screenshot", "make_folder", "put_files", "send_files"]
 
