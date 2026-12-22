@@ -1,0 +1,59 @@
+name: probe
+on:
+  push:
+    branches: [claude/project-thread-vfys7v]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: machine
+        run: |
+          sw_vers; swift --version; sysctl -n machdep.cpu.brand_string hw.memsize
+          defaults read /Applications/Safari.app/Contents/Info.plist CFBundleShortVersionString
+          ls /Applications | head -60
+          system_profiler SPDisplaysDataType | grep -E "Resolution|Main|UI Looks" || true
+          python3 --version; which python3
+          csrutil status || true
+      - name: permissions
+        run: |
+          for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
+            echo "== $db"; sudo sqlite3 "$db" "select service, client, client_type, auth_value from access order by service" || true
+          done
+          cat > /tmp/ax.swift <<'S'
+          import ApplicationServices
+          import AppKit
+          print("AXIsProcessTrusted", AXIsProcessTrusted(), "front", NSWorkspace.shared.frontmostApplication?.localizedName ?? "-")
+          print("screens", NSScreen.screens.map { $0.frame })
+          S
+          swiftc /tmp/ax.swift -o /tmp/ax && /tmp/ax
+      - name: build
+        run: |
+          time ./build.sh
+      - name: safari
+        run: |
+          mkdir -p /tmp/site shots
+          cat > /tmp/site/index.html <<'H'
+          <!doctype html><meta charset=utf-8><title>Probe page</title>
+          <h1>Orders</h1><button onclick="document.title='clicked'">Save draft</button>
+          <label>Country <select><option>Germany<option>Syria<option>France</select></label>
+          <label>Date <input type=date value="2026-12-24"></label>
+          <label>Price <input type=range min=0 max=100 value=30></label>
+          <div onclick="document.title='div'" style="cursor:pointer">Clickable div</div>
+          <button disabled>Submit order</button>
+          <button aria-expanded=false aria-haspopup=menu>More</button>
+          H
+          (cd /tmp/site && python3 -m http.server 8765 >/dev/null 2>&1 &)
+          sleep 1
+          open -a Safari http://localhost:8765/; sleep 8
+          screencapture -x shots/1.png || true
+          time build/Mousify.app/Contents/MacOS/Mousify --map || true
+          build/Mousify.app/Contents/MacOS/Mousify --page || true
+          /tmp/ax
+          screencapture -x shots/2.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shots, path: shots }
