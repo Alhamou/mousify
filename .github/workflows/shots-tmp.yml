@@ -5,13 +5,13 @@ concurrency: {group: shots-tmp, cancel-in-progress: true}
 jobs:
   shots:
     runs-on: ${{ matrix.os }}
-    strategy: {fail-fast: false, matrix: {os: [macos-15-intel, macos-15]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-15-intel]}}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - run: |
           ./build.sh & B=$!
-          ./tools/shots/run.sh "$RUNNER_TEMP/s" --film; ls "$RUNNER_TEMP/s" | wc -l
+          ./tools/shots/run.sh "$RUNNER_TEMP/s" --film --screen; ls "$RUNNER_TEMP/s" | wc -l
           wait $B
       - if: always()
-        run: cd "$RUNNER_TEMP/s" && mkdir j && for f in *.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "j/${f%.png}.jpg" >/dev/null; done; cp film*.jpg j/ || true; tar cf - -C j . | base64 -b 4000 | sed 's/^/@@/'
+        run: cd "$RUNNER_TEMP/s" && mkdir j && for f in *.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "j/${f%.png}.jpg" >/dev/null; done; for f in film*.jpg; do sips -s formatOptions 60 "$f" --out j/ >/dev/null; done; tar cf - -C j . | base64 -b 8000 | sed 's/^/@@/'

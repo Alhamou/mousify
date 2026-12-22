@@ -142,6 +142,13 @@ private struct Page<Content: View>: View {
     var body: some View { Form { content }.formStyle(.grouped).scrollContentBackground(.hidden) }
 }
 
+/// What a group of settings means, under it.
+private struct Note: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading) }
+}
+
 /// A line of the setup: what it is for, and either a tick or the button that gets it done.
 private struct Need: View {
     let symbol: String, title: String, why: String, done: Bool, button: String
@@ -264,7 +271,7 @@ private struct GeneralPage: View {
                     ForEach(Lang.allCases, id: \.rawValue) { Text($0.title).tag($0) }
                 }
             } footer: {
-                Text(L("The language of this window and the widget. You can speak Arabic, standard or dialect, or English at any time.",
+                Note(L("The language of this window and the widget. You can speak Arabic, standard or dialect, or English at any time.",
                        "لغة هذه النافذة والودجت. يمكنك التحدث بالعربية، فصحى أو لهجة، أو بالإنجليزية في أي وقت."))
             }
             Section {
@@ -272,7 +279,7 @@ private struct GeneralPage: View {
                     ForEach(HotKey.allCases, id: \.rawValue) { Text($0.title).tag($0) }
                 }
             } footer: {
-                Text(L("Tap it on its own to start, and again to stop. While a task runs, it stops the task.",
+                Note(L("Tap it on its own to start, and again to stop. While a task runs, it stops the task.",
                        "اضغطه وحده للبدء، ومرة أخرى للإيقاف. وأثناء تنفيذ مهمة فإنه يوقفها."))
             }
             Section {
@@ -332,7 +339,7 @@ private struct WidgetPage: View {
                 .pickerStyle(.segmented)
                 LabeledContent(L("Position", "الموضع")) { Button(L("Back to the top centre", "إعادته إلى أعلى الوسط"), action: resetPosition) }
             } footer: {
-                Text(L("Drag the widget anywhere. Low on the screen, messages open above it.", "اسحب الودجت إلى أي مكان. في أسفل الشاشة تظهر الرسائل فوقه."))
+                Note(L("Drag the widget anywhere. Low on the screen, messages open above it.", "اسحب الودجت إلى أي مكان. في أسفل الشاشة تظهر الرسائل فوقه."))
             }
         }
     }

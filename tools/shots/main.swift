@@ -3,7 +3,8 @@ import SwiftUI
 
 // Pictures of the interface in every state, without a key, a permission or a model: to look at a change before it is released.
 //   tools/shots/run.sh <folder>
-// Draws the real views in windows of its own, off the screen, and films one command from start to end.
+// Draws the real views in windows of its own. --film films one command from start to end; --screen also takes pictures of the
+// real widget on the real screen and moves the pointer onto it, so leave the Mac alone meanwhile.
 
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/shots", isDirectory: true)
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -13,14 +14,16 @@ if let icon = NSImage(contentsOfFile: "assets/Mousify.icns") { app.applicationIc
 UserDefaults.standard.set("en", forKey: "lang")
 
 func window<V: View>(_ v: V, _ size: NSSize, dark: Bool) -> NSWindow {
-    let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: 0), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+    let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: 40, y: 40), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
     w.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     w.contentView = NSHostingView(rootView: v)
     w.orderFrontRegardless()
     return w
 }
 func save(_ w: NSWindow, _ name: String, jpeg: Bool = false) {
-    guard let v = w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+    guard let v = w.contentView, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * 2, pixelsHigh: Int(v.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
+                                                                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+    rep.size = v.bounds.size
     v.cacheDisplay(in: v.bounds, to: rep)
     let data = jpeg ? rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) : rep.representation(using: .png, properties: [:])
     try? data?.write(to: out.appendingPathComponent(name + (jpeg ? ".jpg" : ".png")))
@@ -68,9 +71,10 @@ for lang in Lang.allCases {
     }
     for dark in [false, true] {
         for page in SettingsPage.allCases {
-            let route = SettingsRoute(); route.page = page
-            let w = window(SettingsView(m: fresh(), setup: Setup(), route: route).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 720, height: 520), dark: dark)
-            wait(0.6)
+            let route = SettingsRoute(), setup = Setup(); route.page = page
+            if !dark { setup.accessibility = false; setup.microphone = .notDetermined; setup.screen = false }     // as on a new Mac
+            let w = window(SettingsView(m: fresh(), setup: setup, route: route).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 720, height: 520), dark: dark)
+            wait(1)
             save(w, "settings-\(lang.rawValue)-\(dark ? "dark" : "light")-\(page.rawValue)"); w.orderOut(nil)
         }
     }
@@ -99,5 +103,31 @@ if CommandLine.arguments.contains("--film") {
         wait(0.02)
         save(w, String(format: "film-%05d-%06d", n, Int(t * 1000)), jpeg: true); n += 1
     }
+}
+
+// the real widget, on the screen
+if CommandLine.arguments.contains("--screen") {
+    func shot(_ name: String) {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", out.appendingPathComponent("screen-\(name).png").path]
+        try? p.run(); p.waitUntilExit()
+    }
+    func pointer(_ x: CGFloat, _ y: CGFloat) { CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?.post(tap: .cghidEventTap) }
+    let screen = NSScreen.screens[0].frame, visible = NSScreen.screens[0].visibleFrame
+    Lang.current = .en
+    for (place, anchor) in [("top", nil), ("low-left", [40, 160]), ("low-right", [Double(screen.width) - 40, 200])] as [(String, [Double]?)] {
+        UserDefaults.standard.set(anchor, forKey: "panelAnchor")
+        let m = fresh(), c = PanelController(model: m)
+        func frame(_ what: String) { print("real \(place) \(what): \(c.panel.frame) hover \(m.hover) up \(m.opensUp) visible \(c.panel.isVisible)"); fflush(stdout) }
+        pointer(screen.width / 2, screen.height / 2); wait(0.8); frame("idle")
+        let f = c.panel.frame
+        pointer(f.midX, screen.height - (m.opensUp ? f.minY + 48 : f.maxY - 30)); wait(1); frame("pointer on it"); shot(place + "-hover")
+        pointer(screen.width / 2, screen.height / 2); wait(1.3); frame("pointer gone")
+        m.show(.question, "There are two orders from Samer. Which one should I cancel, the shoes or the lamp?"); wait(1); frame("question"); shot(place + "-question")
+        m.message = nil; wait(1); frame("closed")
+        m.hideIdle = true; wait(0.8); frame("hidden while idle"); m.phase = .listening; wait(0.8); frame("listening")
+        print("  inside the screen: \(visible.insetBy(dx: -26, dy: -26).contains(c.panel.frame))")
+        c.panel.orderOut(nil)
+    }
+    UserDefaults.standard.removeObject(forKey: "panelAnchor")
 }
 exit(0)

@@ -125,9 +125,9 @@ enum HotKey: String, CaseIterable {
     var sign: String { switch self { case .option: return "⌥"; case .command: return "⌘"; case .control: return "⌃" } }
     var title: String {
         switch self {
-        case .option: return L("Right Option ⌥", "Option اليمين ⌥")
-        case .command: return L("Right Command ⌘", "Command اليمين ⌘")
-        case .control: return L("Right Control ⌃", "Control اليمين ⌃")
+        case .option: return L("Right Option ⌥", "مفتاح Option الأيمن ⌥")
+        case .command: return L("Right Command ⌘", "مفتاح Command الأيمن ⌘")
+        case .control: return L("Right Control ⌃", "مفتاح Control الأيمن ⌃")
         }
     }
 }
@@ -286,7 +286,7 @@ struct PanelView: View {
                     Text(L("to talk", "للتحدث"))
                 }
                 .foregroundStyle(.white.opacity(0.72))
-                .help(L("Tap the \(m.hotkey.title) key on its own", "اضغط مفتاح \(m.hotkey.title) وحده"))
+                .help(L("Tap the \(m.hotkey.title) key on its own", "اضغط \(m.hotkey.title) وحده"))
             } else {
                 Text(line).foregroundStyle(Color(nsColor: [.approval, .failed].contains(m.stage) ? m.stage.tint : .white).opacity(0.94))
                     .id(line).transition(.opacity)
@@ -348,7 +348,7 @@ struct PanelView: View {
 
     private var field: some View {
         HStack(spacing: 10) {
-            TextField("", text: $m.typed, prompt: Text(L("What do you need?", "ماذا تريد؟")).foregroundColor(.white.opacity(0.45)))
+            TextField("", text: $m.typed, prompt: Text(L("What do you need?", "ماذا تريد؟")).foregroundColor(.white.opacity(0.7)))
                 .textFieldStyle(.plain)
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.white)
@@ -413,7 +413,7 @@ struct PanelView: View {
             }
             .environment(\.layoutDirection, m.lang == .ar ? .rightToLeft : .leftToRight)
         }
-        .padding(.leading, 20).padding(.trailing, 20).padding(.top, 17).padding(.bottom, 10)
+        .padding(.leading, 20).padding(.trailing, 20).padding(.top, 17).padding(.bottom, msg.kind == .question || msg.fix != nil ? 16 : 10)
         .surface(22)
         .direction(of: msg.text)
     }
