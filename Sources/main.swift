@@ -193,7 +193,7 @@ extension AppDelegate: NSMenuDelegate {
 
 // tests (tools/live/brain.py): the prompt, the tools and the words that need an OK, without starting the app
 if CommandLine.arguments.contains("--prompt") {
-    let all: [String: Any] = ["system": Prompt.system, "flashNote": Prompt.flashNote, "tools": Prompt.tools, "flashTools": Prompt.flashTools,
+    let all: [String: Any] = ["system": Prompt.system, "flashNote": Prompt.flashNote, "first": Prompt.first, "tools": Prompt.tools, "flashTools": Prompt.flashTools,
                               "critical": Safety.critical, "moderate": Safety.moderate, "final": Safety.final, "wayOut": Safety.wayOut, "vocabulary": Config.vocabulary,
                               "eyes": Eyes.prompt, "eyesAnswer": Eyes.answer]
     FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: all)) ?? Data())

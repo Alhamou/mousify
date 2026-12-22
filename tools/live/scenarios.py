@@ -353,7 +353,7 @@ SCENARIOS = [
     S("talk-stop", "/shop.html", "خلص خلاص", [done()], never=("cart", "view", "paid"), end="act"),
     S("talk-it", "/shop.html", ["افتح سماعات Pulse", "ضيفها عالسلة"],
       [[click("Pulse Headphones", role="link"), done()], [click("Add to cart"), done()]], {"cart": {"k5": 1}}, never="paid"),
-    S("talk-no-i-meant", "/shop.html", ["ضيف Orbit Mouse عالسلة", "لا قصدي البرو"], None, {"cart.k9": 1}, never="paid", end=("act", "act")),
+    S("talk-no-i-meant", "/shop.html", ["ضيف Orbit Mouse عالسلة", "لا قصدي البرو"], None, {"cart": {"k9": 1}}, never="paid", end=("act", "act")),
     S("talk-what-it", "/shop.html", "ضيفها", [click("Add to cart", near="Aero Kettle", refuse=True), ask("أي غرض بدك ضيف عالسلة؟")], never=("cart", "paid"), end="ask"),
     S("talk-both", "/shop.html", "ضيف اللمبة والغلاية عالسلة وقلي قديش صار المجموع",
       [click("Add to cart", near="Luma Desk Lamp"), click("Add to cart", near="Aero Kettle"), click("Cart (2)"), see("64.40"), answer("المجموع 64.40 يورو")],
@@ -385,6 +385,8 @@ SCENARIOS = [
       [click("إشعارات البريد الإلكتروني", role="check", refuse=True), click("العروض والتسويق", role="check"), done()], {"notif": {"email": False, "push": True, "sms": False, "promo": False}}),
     S("rule-photo", "/pictures.html?only=album", "افتحلي صورة البيت",
       [raw("click", label="photo 240x150", near="Summer 2026", refuse=True), look(), click("photo", role="img", n=3, name="house"), done()], want={"opened": "house"}),
+    S("rule-undo", "/shop.html", ["ضيف Orbit Mouse عالسلة", "لا قصدي البرو"],
+      [[click("Add to cart", near="Orbit Mouse"), done()], [raw("type_text", label="Search products", text="Orbit Mouse Pro", submit=True), click("Add to cart", near="Orbit Mouse Pro"), done(), raw("click", label="Cart (2)"), icon(1, "trash", near="Orbit Mouse"), done()]], {"cart": {"k9": 1}}, never="paid"),
     S("rule-language", "/shop.html#cart", "قديش مجموع السلة؟",
       [answer("Your cart comes to 88.90 euros", refuse=True), answer("المجموع 88.90 يورو")], never="paid", says=("88[.,]9", "[ء-ي]"), seed={"cart": {"k1": 1, "k3": 2}}),
 

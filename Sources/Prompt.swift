@@ -4,6 +4,8 @@ enum Prompt {
     /// What changes from one session to the next comes last: a prompt that starts the same every time is cached by the
     /// API, which makes it cheaper and faster.
     static var system: String { base + (!Look.on ? textOnly : Engine.current.sees ? picture : described) + now }
+    /// Goes along with the screen when a request starts. Without it a model that doesn't think leaves these out half of the time, and is sent back.
+    static let first = "(Your first call for a request fills intent, kind, target and done_when.)"
     private static var now: String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "EEEE yyyy-MM-dd HH:mm"
         let lang = Lang.current == .en

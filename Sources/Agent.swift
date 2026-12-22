@@ -93,6 +93,7 @@ final class Agent {
     private var worked = false                 // work: at least one of them has
     private var warned: Set<String> = []       // work: objections that are made only once per task
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
+    private var lastChanges: (did: [String], at: Date) = ([], .distantPast)      // work: what the request before this one changed
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -173,6 +174,7 @@ final class Agent {
             var ctx = ""
             if let m {
                 if m.hash != lastSentHash { ctx = told(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
+                ctx += Prompt.first + "\n\n"
             }
             live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
             askedModel = Date()
@@ -418,6 +420,7 @@ final class Agent {
         if recycle { sessionGen += 1 }      // retire the session now: calls still queued for it must not run
         let result = lastResult; lastResult = ""
         let did = trace, meant = intent, item = opened
+        lastChanges = (worked ? did.filter { l in !["read ", "looked ", "scrolled ", "showed "].contains { l.hasPrefix($0) } } : [], Date())
         let secs = Date().timeIntervalSince(taskStart)
         let asked = endCall == "ask"
         let record: [String: Any] = [
@@ -525,7 +528,7 @@ final class Agent {
         let m = Screen.build(app)
         map = m
         if send, m.hash != lastSentHash {
-            live?.sendText(told(m), turnComplete: false)
+            live?.sendText(told(m) + "\n\n" + Prompt.first, turnComplete: false)
             lastSentHash = m.hash
             Log.d("screen → \(app.localizedName ?? "?"): \(m.items.count) items, \(m.text.count / 4) tok, \(m.buildMs) ms")
         }
@@ -751,6 +754,7 @@ final class Agent {
             return ("nothing was done", "You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. " +
                     "Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn't done.")
         }
+        if ["answer", "done"].contains(c.name), let left = notTakenBack() { return ("the wrong one", left) }
         if c.name == "done", isQuestion, steps > 1, refusals < (kind == "action" && worked ? 1 : 2) {     // done as the only call = chatter / "not for me"
             refusals += 1
             return ("done on a question",
@@ -758,6 +762,16 @@ final class Agent {
                     "with what you found (say plainly if you could not find it or are not sure), or ask.")
         }
         return nil
+    }
+
+    /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too. Asked once, before the request ends.
+    private func notTakenBack() -> String? {
+        guard acted > 0, !lastChanges.did.isEmpty, Date().timeIntervalSince(lastChanges.at) < 300, Agent.corrects(request), warned.insert("the wrong one").inserted else { return nil }
+        return "The user took back what you did before (\(lastChanges.did.suffix(3).joined(separator: ", "))). Does it still hold, like a wrong item in the cart or a switch? Then undo it now. If it is undone, or there is nothing to undo, make the same call again."
+    }
+    static func corrects(_ said: String) -> Bool {
+        let t = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        return t.range(of: "(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\\b(i meant?|not (that|this)|wrong)\\b", options: .regularExpression) != nil
     }
 
     /// Whether an answer says that something was done: «ضفتها عالسلة», "Added it".
@@ -777,7 +791,7 @@ final class Agent {
 
     /// Whether the user's own words lead to that address: they name the site, or the web.
     static func travels(_ said: String, to url: URL) -> Bool {
-        let site = (url.host ?? "").split(separator: ".").max { $0.count < $1.count }.map(String.init) ?? ""
+        let site = (url.host ?? "").components(separatedBy: ".").max { $0.count < $1.count } ?? ""
         return said.lowercased().contains(site) || !Names.sounds(said, spoken: true).isDisjoint(with: Names.sounds(site))
             || said.range(of: "[غجقك]و[غجقك]ل|[إا]نترن[يت]|(^|[^ء-ي])(ال)?نت($|[^ء-ي])|موقع|جيميل|\\b(google|web|internet|online|website|site|gmail)\\b", options: [.regularExpression, .caseInsensitive]) != nil
     }
@@ -831,6 +845,7 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
+        if let left = notTakenBack() { return ("the wrong one", "Not finished yet: " + left) }
         if lastItem?.label == "icon" {
             return ("an icon without a name", "Not finished yet: that icon has no name. See what it did first.")
         }

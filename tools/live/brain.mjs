@@ -567,6 +567,7 @@ function questionCue(s) {
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
 }
 
+const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
 /// Agent.misses: does it say that something can't be found?
 const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
 /// Browser.address, and Agent.travels: do the user's own words lead there?
@@ -612,8 +613,8 @@ class Agent {
     }
     w.seen = null; const m = await w.look(); t.pages.add(m.url); const arabic = ARABIC_TEXT.test(say);
     const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, looked = { ...b.eyes };
-    if (VOICE) await b.speak(say, m.text === this.sent ? '' : m.text + m.glance);
-    else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
+    if (VOICE) await b.speak(say, m.text === this.sent ? '' : `${m.text + m.glance}\n\n${P.first}`);
+    else b.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\n${P.first}\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say);
     this.sent = m.text; const t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
       const { calls, said } = await b.next(); t.aloud = said.trim(); if (said) t.trail.push(`(aloud) ${t.aloud}`);
@@ -630,6 +631,7 @@ class Agent {
     t.tokens = since(b.usage, before); t.eyes = since(b.eyes, looked);
     t.model = { ms: b.ms - before.ms, turns: b.turns - before.turns, again: b.again - before.again, slowest: b.slowest };
     if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
+    this.lastChanges = t.worked ? (t.did || []).filter(x => CHANGING.has(x.split(' ')[0])) : [];
     await pause(250); const now = await w.look();
     this.memory.push(`user said: «${t.heard || say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
     return t;
@@ -664,8 +666,10 @@ class Agent {
       if (!r.error && !['read_page', 'wait', 'look'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
       settle = Math.max(settle, s);
       if (a.finish === true && !r.error) {
+        let left;
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
+          : (left = this.notTakenBack(t)) ? ['the wrong one', 'Not finished yet: ' + left]
           : w.last?.label === 'icon' ? ['an icon without a name', 'Not finished yet: that icon has no name. See what it did first.']
           : LIVE && t.acted > 1 ? ['several steps', 'Not finished yet: after several steps look at the new screen first. Then go on, or end with done.']
           : c.name === 'click' ? await this.after(was) : null;
@@ -723,8 +727,14 @@ class Agent {
       t.warned['opened ' + to] = true;
     }
     if (c.name === 'answer' && !t.worked && !t.cue && claims(c.args.text || '')) { const none = once('nothing was done', 'You say that you did it, but no click, key or typing of yours for this request has changed anything on the screen so far. Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn\'t done.'); if (none) return none; }
+    const left = ['answer', 'done'].includes(c.name) && this.notTakenBack(t); if (left) return ['the wrong one', left];
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < (t.kind === 'action' && t.worked ? 1 : 2)) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
+  }
+  /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too.
+  notTakenBack(t) {
+    if (!t.acted || !this.lastChanges?.length || !corrects(t.request) || t.warned['the wrong one']) return null; t.warned['the wrong one'] = true;
+    return `The user took back what you did before (${this.lastChanges.slice(-3).join(', ')}). Does it still hold, like a wrong item in the cart or a switch? Then undo it now. If it is undone, or there is nothing to undo, make the same call again.`;
   }
   get noEffect() {
     return `nothing changed in the text of the screen${this.world.before ? ', and it looks the same as before' : ''}. If this button does something (like, mute, add, send, save), it most likely did, without showing it: never click it again, end the request. Only if it should have opened something (a menu, a list, a page), click it once more: the second click uses the real mouse.`;
