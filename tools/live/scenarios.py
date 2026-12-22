@@ -16,7 +16,7 @@ def icon(n, name, near=None): return click(n, near=near, name=name)            #
 def look(page=False, reads=""): return {"do": "look", "page": page, "reads": reads}
 def point(colour, n, name): return {"do": "point", "colour": colour, "n": n, "name": name}      # the n-th patch of that colour on the picture, from the left
 def named(colour, n, name): return {**point(colour, n, name), "do": "named"}                     # the same, but only called by its name: Mousify has to find it
-def raw(name, refuse=False, **args): return {"do": "raw", "name": name, "args": args, "refuse": refuse}      # a call just as a careless model writes it
+def raw(tool, refuse=False, **args): return {"do": "raw", "name": tool, "args": args, "refuse": refuse}      # a call just as a careless model writes it
 def together(*calls): return {"do": "together", "calls": calls}                                 # raw calls in one turn
 def typed(text, **more): return {"do": "type", "text": text, **more}                            # without saying where
 def fill(on, text, near=None, **more): return {"do": "fill", "on": on, "text": text, "near": near, **more}
