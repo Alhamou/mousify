@@ -592,7 +592,7 @@ final class Agent {
                 r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0
                 if still, look == nil, lastItem != nil {      // it was scrolled to, or the browser changed something of its own
                     pressedInVain = lastItem?.el
-                    r["warning"] = "the click itself: " + noEffect("click it once more: the second click uses the real mouse.")
+                    r["warning"] = "about the click itself: " + noEffect
                 }
                 if let old, let what = m.changes(since: old) {
                     r["changed"] = what; Log.d("  📐 \(what)")
@@ -607,7 +607,7 @@ final class Agent {
                         "(back, reload, side menus): answer with what you found so far, or ask the user."
                     guards.append("no-effect warning")
                 } else if look == nil, lastItem != nil {
-                    r["warning"] = noEffect("click it once more: the second click uses the real mouse.")
+                    r["warning"] = noEffect
                 } else if look == nil, before != nil {
                     r["warning"] = "nothing changed, on the picture neither: there is nothing to click at that place. Look again."
                 }
@@ -684,7 +684,7 @@ final class Agent {
                     "then call answer (if the user must know something) or done.")
         }
         if c.name == "click", !reacts(within: 0.7), newLook() == nil {
-            return ("no effect", "Not finished: " + noEffect("check whether it worked before you end the request."))
+            return ("no effect", "Not finished yet: " + noEffect)
         }
         return nil
     }
@@ -693,11 +693,11 @@ final class Agent {
     private func newLook() -> Look.Picture? {
         before.flatMap { b in Screen.targetApp().flatMap { Look.again(b, $0) }.flatMap { $0.looksLike(b) ? nil : $0 } }
     }
-    /// What a click without an effect may mean, and what to do `then`. Clicking a like twice takes it back.
-    private func noEffect(_ then: String) -> String {
-        before != nil ? "nothing changed on screen, and it looks the same as before. If it should have changed, " + then
-            : "nothing changed in the text of the screen. A button that only switches something on or off (like, star, mute) often shows that in its look alone: "
-                + "then it worked, so don't click it again. Otherwise, " + then
+    /// What a click without an effect may mean. Clicking a like twice takes it back, clicking "Add" twice adds two.
+    private var noEffect: String {
+        "nothing changed in the text of the screen" + (before == nil ? "" : ", and it looks the same as before") + ". If this button does something (like, mute, add, send, save), " +
+            "it most likely did, without showing it: never click it again, end the request. Only if it should have opened something (a menu, a list, a page), " +
+            "click it once more: the second click uses the real mouse."
     }
 
     /// Whether the click that was just made shows an effect, within a moment.

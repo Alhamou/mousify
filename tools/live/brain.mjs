@@ -483,7 +483,7 @@ class Agent {
       if (a.finish === true && !r.error) {
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
-          : c.name === 'click' && !(await this.reacts(was)) && !(await w.newLook()) ? ['no effect', 'Not finished: ' + this.noEffect('check whether it worked before you end the request.')] : null;
+          : c.name === 'click' && !(await this.reacts(was)) && !(await w.newLook()) ? ['no effect', 'Not finished yet: ' + this.noEffect] : null;
         if (!why) { t.end = 'finish'; t.result = 'done: ' + r.result; return; }
         t.guards.push('finish ignored: ' + why[0]); r.note = why[1];
       }
@@ -496,12 +496,12 @@ class Agent {
       if (look) { end.look = 'it looks different now: see the picture'; end.picture = look.jpeg; w.seen = look; t.trail.push('   = it looks different now'); }
       if (m.text !== this.sent) {
         end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
-        if (still && !look && w.last) end.warning = 'the click itself: ' + this.noEffect('click it once more: the second click uses the real mouse.');
+        if (still && !look && w.last) end.warning = 'about the click itself: ' + this.noEffect;
         const what = changes(old, m); if (what) { end.changed = what; t.trail.push('   = ' + what.slice(0, 200)); }
       } else {
         end.screen = 'unchanged'; t.still = look ? 0 : t.still + 1;
         if (t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); }
-        else if (!look && w.last) end.warning = this.noEffect('click it once more: the second click uses the real mouse.');
+        else if (!look && w.last) end.warning = this.noEffect;
         else if (!look && w.before) end.warning = 'nothing changed, on the picture neither: there is nothing to click at that place. Look again.';
       }
       if (icon && (look || !still) && !/^icon/.test(icon)) await w.page.evaluate(x => (window.__learned ||= []).push(x), { x: w.last.x, y: w.last.y, name: icon.toLowerCase().slice(0, 24) }).catch(() => {});
@@ -516,9 +516,8 @@ class Agent {
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }
-  noEffect(then) {
-    return this.world.before ? 'nothing changed on screen, and it looks the same as before. If it should have changed, ' + then
-      : 'nothing changed in the text of the screen. A button that only switches something on or off (like, star, mute) often shows that in its look alone: then it worked, so don\'t click it again. Otherwise, ' + then;
+  get noEffect() {
+    return `nothing changed in the text of the screen${this.world.before ? ', and it looks the same as before' : ''}. If this button does something (like, mute, add, send, save), it most likely did, without showing it: never click it again, end the request. Only if it should have opened something (a menu, a list, a page), click it once more: the second click uses the real mouse.`;
   }
   async reacts(old) { for (let i = 0; i < 7; i++) { await pause(100); if ((await this.world.look()).gist !== old.gist) return true; } return false; }
   /// Agent.settledMap: until something has happened, nothing new is loading and the page holds still

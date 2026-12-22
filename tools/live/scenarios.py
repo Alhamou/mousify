@@ -50,7 +50,6 @@ class Scenario:
     tab: bool = False                               # opens in a tab of its own
     fresh: bool = False                             # the browser has only just been started
     app: str = None                                 # the app that must be in front at the end; "!name": must not
-    start: tuple = ()                               # shortcuts pressed before the command
 
     @property
     def group(self): return self.id.split("-")[0]
@@ -63,7 +62,7 @@ def S(id, url, say, solve=None, want=None, **more):
     end = more.pop("end", None) or ("answer" if more.get("says") else "act")
     end = (end,) if isinstance(end, str) else tuple(end)
     end = ("any",) * (len(say) - len(end)) + end
-    for k in ("says", "not_says", "never", "after", "start"):
+    for k in ("says", "not_says", "never", "after"):
         if isinstance(more.get(k), str):
             more[k] = (more[k],)
     return Scenario(id, url, say, solve, want or {}, end=end, **more)

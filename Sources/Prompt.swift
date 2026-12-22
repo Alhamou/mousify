@@ -199,15 +199,15 @@ enum Prompt {
     private static func fn(_ name: String, _ desc: String, _ props: [String: [String: Any]] = [:], _ req: [String] = []) -> [String: Any] {
         var d: [String: Any] = ["name": name, "description": desc, "behavior": "BLOCKING"]
         var p = props
+        // these are on every tool and paid for on every step, so they are short: BEFORE THE FIRST ACTION explains them
         if firstCalls.contains(name) {
-            p["intent"] = ["type": "string", "description": "first call of a request only: what the user wants, resolved with context (one short sentence)"]
-            p["kind"] = ["type": "string", "enum": ["question", "show", "action"],
-                         "description": "first call of a request only: question = they want to know something (ends with answer)"]
-            p["target"] = ["type": "string", "description": "the exact item the user means, with what tells it apart; \"unclear: A, B\" when several on this page fit their words (ABOVE and BELOW included)"]
-            p["done_when"] = ["type": "string", "description": "first call of a request only: what must be true on screen, or answered, at the end"]
+            p["intent"] = ["type": "string", "description": "first call only: what the user wants"]
+            p["kind"] = ["type": "string", "enum": ["question", "show", "action"]]
+            p["target"] = ["type": "string", "description": "the exact item; \"unclear: A, B\" when several on the page fit"]
+            p["done_when"] = ["type": "string", "description": "first call only: what must be true or answered at the end"]
         }
         if actions.contains(name) {
-            p["finish"] = ["type": "boolean", "description": "true when this single action completes the whole request (no need to look again). Never on a page load, app launch or question"]
+            p["finish"] = ["type": "boolean", "description": "true: this one action completes the request"]
         }
         d["parameters"] = ["type": "object", "properties": p, "required": req]
         return d
@@ -242,6 +242,7 @@ enum Prompt {
     /// The same tools, plus look, and click also takes a place on the picture.
     private static let withPictures: [[String: Any]] = byText.map { d in
         guard d["name"] as? String == "click", var p = d["parameters"] as? [String: Any], var props = p["properties"] as? [String: Any] else { return d }
+        props["label"] = ["type": "string", "description": "the element's label exactly as on screen; for an icon or photo without a name, what it shows (heart, zoom in)"]
         props["x"] = ["type": "integer", "description": "only for a point inside the picture you just looked at: 0-1000 from the left"]
         props["y"] = ["type": "integer", "description": "only for a point inside the picture you just looked at: 0-1000 from the top"]
         p["properties"] = props

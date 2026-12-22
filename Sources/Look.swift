@@ -101,7 +101,7 @@ enum Look {
         }
         /// Without its empty margins: the less there is on it, the more of its detail survives.
         var trimmed: Shot {
-            let w = 200, dots = dots(w), h = dots.count / w, back = dots[dots.count - 1]
+            let w = 200, dots = dots(w), back = dots[dots.count - 1]
             let used = dots.indices.filter { abs(Int(dots[$0]) - Int(back)) > 8 }
             guard let top = used.first.map({ $0 / w }), let bottom = used.last.map({ $0 / w }), let left = used.map({ $0 % w }).min(), let right = used.map({ $0 % w }).max() else { return self }
             let k = area.width / CGFloat(w)

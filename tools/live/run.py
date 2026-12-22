@@ -95,7 +95,7 @@ class Runner:
         self.out = os.path.abspath(opt.out)
         os.makedirs(self.out, exist_ok=True)
         self.tasks = os.path.join(self.out, "Mousify-tasks.jsonl")
-        self.env = {**os.environ, "MOUSIFY_LOG_DIR": self.out}
+        self.env = {**os.environ, "MOUSIFY_LOG_DIR": self.out, "TZ": "Asia/Damascus"}       # not UTC: web dates have no time zone
         if opt.brain:
             self.env["MOUSIFY_ENGINE"] = opt.brain
             if opt.model:
@@ -148,8 +148,6 @@ class Runner:
         if not self.open(s):
             return {"id": s.id, "ok": False, "wrong": ["the test page did not open"], "steps": 0, "secs": 0, "log": ""}
         time.sleep(0.4)
-        for combo in s.start:
-            self.press(combo)
         before = os.path.getsize(self.tasks) if os.path.exists(self.tasks) else 0
         env = {**self.env, "MOUSIFY_AUTO_APPROVE": "yes" if s.approve else "no", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
         try:

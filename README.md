@@ -18,6 +18,8 @@ It never talks back. Answers, questions and approvals appear in a small black pa
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
 - **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. Typical cost is about 1 cent per command or less.
+- **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name.
+- **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the panel or from the menu bar. When a browser is already in front, Mousify stays in it.
 - **Three engines** you can switch at any time:
   - Gemini Live (fast, the default).
   - Gemini Flash (thinks first).
@@ -57,6 +59,7 @@ Open Mousify and grant two permissions:
 
 1. **Accessibility:** System Settings → Privacy & Security → Accessibility → enable Mousify.
 2. **Microphone:** asked the first time it listens.
+3. **Screen Recording:** only if you turn on pictures. macOS wants the app opened again after that.
 
 `build.sh` signs with your "Apple Development" identity if you have one, so macOS keeps the permissions across rebuilds. Without one it signs ad hoc, and you may have to grant Accessibility again after each rebuild.
 
@@ -108,13 +111,14 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 - **Screen as text.**
   - Every visible control is one line.
   - `read_page` returns the full page text, including the parts scrolled away. That is how it reads docs and emails without scrolling.
-- **Tools:** `click`, `type_text`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_app`, `quit_app`, `answer`, `ask`, `done`.
+- **Tools:** `click`, `type_text`, `drag`, `press_keys`, `scroll`, `scroll_to`, `read_page`, `wait`, `open_url`, `open_app`, `quit_app`, `answer`, `ask`, `done`, and `look` when pictures are on.
 - **One fresh session per command** keeps the context, and so the cost, small. A short working memory (the last few commands, what was done, where it ended) is carried over for follow-ups.
 - **`finish=true`** on an action ends the task without another model turn, so a simple command is a single round trip.
 
 ## Privacy
 
 - What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
+- With pictures on, also a cut-out of the front window whenever the model asks to look. It only ever shows the app in front, never other windows or the desktop.
 - Nothing else is sent, nothing is stored remotely, and there is no telemetry.
 - A small log is kept at `~/Library/Logs/Mousify.log`; at 512 KB it moves to `Mousify.1.log`.
 - One line per finished task (what was heard, what the model understood, its steps, how it ended, tokens) goes to `~/Library/Logs/Mousify-tasks.jsonl`, rotated at 2 MB. It stays on this Mac. `MOUSIFY_TASKLOG=0` turns it off.
@@ -129,7 +133,9 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Flash.swift` | Gemini Flash client, engine switch, local voice detection |
 | `Sources/GPT.swift` | OpenAI Realtime client |
 | `Sources/ScreenMap.swift` | Accessibility tree → text map, page text, page-load wait |
-| `Sources/Actions.swift` | click, type (key codes or paste), keys, scroll, open app |
+| `Sources/Look.swift` | the small pictures: cut-outs, the icon sheet, reading words on them |
+| `Sources/Actions.swift` | click, type (key codes or paste), lists, sliders, dates, drag, keys, scroll, open app |
+| `Sources/Browser.swift` | which browser websites open in |
 | `Sources/Mic.swift` | microphone that follows the default input device |
 | `Sources/Panel.swift` | the floating panel (SwiftUI) |
 | `Sources/GhostCursor.swift` | the on-screen pointer |
@@ -137,6 +143,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Prompt.swift` | system prompt and tool declarations |
 | `Sources/Config.swift` | models, key lookup, log |
 | `tools/make-icon.swift` | draws `assets/icon-1024.png` |
+| `tools/live/` | live browser tests: a small test website and what people ask for on it |
 | `build.sh` | local build, signed with your Apple Development identity |
 | `release.sh` | Developer ID signing, notarization and DMG for a release |
 
@@ -157,6 +164,20 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_DEBUG=1`: verbose log.
   - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and Syrian verbs) sent to Gemini Live.
   - `MOUSIFY_TASKLOG=0`: don't write the per-task record.
+  - `MOUSIFY_BROWSER=Safari`, `MOUSIFY_PICTURES=1|0`: override the two switches.
+  - `MOUSIFY_LOG_DIR`, `MOUSIFY_API_BASE`: another place for the logs, another address for the Smart engine (used by the tests).
+
+### Live browser tests
+
+`tools/live` has a small website (shop, orders, mail, ads, travel, video, forms, …) and a list of real commands for it, many in Syrian Arabic. The pages report what happened, so a test passes only when the right thing was bought, sent, set or left alone.
+
+```bash
+python3 tools/live/run.py                  # Mousify drives Safari with a scripted model: tests its eyes and hands, no API key
+python3 tools/live/run.py --brain live     # the same with the real model of an engine: live, flash or gpt
+python3 tools/live/brain.py --chrome --model gemini-3.8-flash shop orders     # only the understanding, in a hidden browser
+```
+
+`run.py` uses the real screen and pointer, so leave the Mac alone while it runs. GitHub runs it on every pull request. `brain.py` needs Node and `playwright-core`, runs many commands at once, and prints what the round cost.
 
 ### Scenario suite
 
