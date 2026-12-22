@@ -811,8 +811,8 @@ final class Agent {
     /// Whether an answer or a question says that something can't be found: «مو موجود», "I don't see it".
     static func misses(_ text: String) -> Bool {
         let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
-        return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|" +
-                       "\\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\\b", options: .regularExpression) != nil
+        return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|" +
+                       "\\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))", options: .regularExpression) != nil
     }
 
     /// Whether the user's own words lead to that address: they name the site, or the web.

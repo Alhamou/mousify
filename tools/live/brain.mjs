@@ -588,7 +588,7 @@ const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|ه�
 const COMMON = new Set('monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december arabic english syrian safari mac internet'.split(' '));
 const namesIn = intent => intent.split(/\P{L}+/u).filter(Boolean).slice(1).filter(w => w.length > 2 && /^\p{Lu}/u.test(w) && w !== w.toUpperCase() && !COMMON.has(w.toLowerCase()));
 /// Agent.misses: does it say that something can't be found?
-const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (بلاقي|لاقي))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
 /// Agent.touches: buttons that do something to an item
 const TOUCHES = /^(icon:)?((not )?(starred|important)|star|like|follow|subscribe|archive|delete|remove|trash|add to|buy|send|post|publish|block|report|mute|pin|flag|spam|mark as)\b|^(حذف|[أا]رشفة|[إا]رسال|[إا]ضافة|[أا]ضف|شراء|نشر|كتم|حظر|تثبيت|متابعة$|اشتراك$|[إا]عجاب|نجمة|تمييز)/i;
 /// Agent.unopened: where on the page something may be that isn't on the screen
