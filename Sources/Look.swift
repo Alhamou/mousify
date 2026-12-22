@@ -67,8 +67,8 @@ enum Look {
         get { UserDefaults.standard.bool(forKey: "pictures") }
         set { UserDefaults.standard.set(newValue, forKey: "pictures") }
     }
-    static var title: String { L("Look when text isn't enough", "يتطلّع لما النص ما يكفي") }
-    static var detail: String { L("nameless icons, charts, photos: a small cut-out goes to the model", "أيقونة بلا اسم أو رسم أو صورة: قصّة صغيرة بتنبعت للنموذج") }
+    static var title: String { L("Look when text isn't enough", "ينظر عندما لا يكفي النص") }
+    static var detail: String { L("nameless icons, charts, photos: a small cut-out goes to the model", "أيقونة بلا اسم أو رسم أو صورة: تُرسل قصاصة صغيرة إلى النموذج") }
     static var on: Bool { Config.env["MOUSIFY_PICTURES"].map { $0 == "1" } ?? (wanted && CGPreflightScreenCaptureAccess()) }
 
     /// With an id: that one item. Without: a sheet of everything that has no name, each cut-out under its id. When everything

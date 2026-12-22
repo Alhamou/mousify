@@ -10,6 +10,7 @@ fi
 test -x "$APP/Contents/MacOS/Mousify"
 cp Info.plist "$APP/Contents/Info.plist"
 cp assets/Mousify.icns "$APP/Contents/Resources/Mousify.icns"
+cp -R assets/ar.lproj "$APP/Contents/Resources/"          # what macOS says when it asks for a permission, in Arabic
 # Sign with a stable identity so macOS keeps the Accessibility/Microphone permissions across rebuilds.
 ID=$(security find-identity -p codesigning -v | grep -m1 "Apple Development" | awk '{print $2}')
 codesign --force --sign "${ID:--}" --identifier io.github.alhamou.mousify "$APP" >/dev/null 2>&1

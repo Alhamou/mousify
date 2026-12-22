@@ -7,10 +7,10 @@ enum SafetyMode: Int, CaseIterable {
     var title: String { Lang.current == .ar ? ["حذر", "متوسط", "كامل محمي", "كامل"][rawValue] : ["Careful", "Balanced", "Full + guard", "Full"][rawValue] }
     var detail: String {
         switch self {
-        case .careful: return L("asks before anything sensitive: save, send, close, delete", "بسألك قبل أي كبسة حساسة: حفظ، إرسال، إغلاق، حذف")
-        case .balanced: return L("everyday actions alone; delete, move, send and pay need your OK", "العادي لحاله. الحذف والنقل والقص والإرسال والدفع بموافقتك")
-        case .guarded: return L("everything alone, except delete, pay and other risky actions", "كل شي لحاله، إلا الحذف والدفع والشغلات الخطيرة")
-        case .full: return L("everything alone, never asks", "كل شي لحاله بدون ما يرجعلك")
+        case .careful: return L("asks before anything sensitive: save, send, close, delete", "يسألك قبل كل خطوة حساسة: حفظ، إرسال، إغلاق، حذف")
+        case .balanced: return L("everyday actions alone; delete, move, send and pay need your OK", "الأمور العادية وحده، والحذف والنقل والقص والإرسال والدفع بموافقتك")
+        case .guarded: return L("everything alone, except delete, pay and other risky actions", "كل شيء وحده، إلا الحذف والدفع والأمور الخطيرة")
+        case .full: return L("everything alone, never asks", "كل شيء وحده دون الرجوع إليك")
         }
     }
     var symbol: String { ["lock.shield", "shield.lefthalf.filled", "shield", "bolt.shield"][rawValue] }

@@ -1,0 +1,4 @@
+"NSMicrophoneUsageDescription" = "يسمع Mousify أوامرك الصوتية ويرسلها إلى النموذج الذي اخترته.";
+"NSDesktopFolderUsageDescription" = "يحفظ Mousify لقطات الشاشة ويضع الملفات في المجلدات هنا عندما تطلب ذلك.";
+"NSDocumentsFolderUsageDescription" = "يحفظ Mousify لقطات الشاشة ويضع الملفات في المجلدات هنا عندما تطلب ذلك.";
+"NSDownloadsFolderUsageDescription" = "يحفظ Mousify لقطات الشاشة ويضع الملفات في المجلدات هنا عندما تطلب ذلك.";

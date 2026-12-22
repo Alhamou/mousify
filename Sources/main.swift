@@ -1,6 +1,6 @@
 import AppKit
 
-/// Mousify — talk to your Mac. Menu-bar app + floating panel; tap the right ⌥ key to talk.
+/// Mousify — talk to your Mac. Menu-bar app + floating panel; tap the right ⌥ key (or the one chosen in the settings) to talk.
 /// Test flags: --text "command"  --audio file.wav  --exit (quit after the first task)
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var ui: UIModel!
@@ -8,6 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var cursor: GhostCursor!
     var agent: Agent!
     var status: NSStatusItem!
+    var settings: SettingsWindow!
     private var optDownAt: Date?
     private var optClean = false
     private var monitors: [Any] = []
@@ -18,18 +19,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel = PanelController(model: ui)
         cursor = GhostCursor()
         agent = Agent(ui: ui, cursor: cursor, panel: panel)
+        settings = SettingsWindow(model: ui) { [weak self] in self?.panel.resetPosition() }
+        ui.onSettings = { [weak self] in self?.settings.show() }
+        ui.onFix = { [weak self] fix in
+            switch fix {
+            case .accessibility: Setup.askAccessibility()
+            case .microphone: Setup.open("Privacy_Microphone")
+            case .screen: Setup.askScreen()
+            case .key: self?.settings.show(.engine)
+            }
+        }
+        setupEditMenu()
         setupStatusItem()
         setupHotkey()
         Log.d("Mousify started · engine \(Engine.current.rawValue) (\(Engine.current.model)) · mode \(SafetyMode.current.title) · AX trusted \(AXIsProcessTrusted())")
-        if !AXIsProcessTrusted() {
-            let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(opts)
-            ui.show(.error, L("First run: give Mousify Accessibility access in System Settings → Privacy & Security", "أول مرة: اعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security"), seconds: 20)
-        } else if Config.apiKey() == nil {
-            ui.show(.error, L("No GEMINI_API_KEY found in ~/.zprofile", "ما لقيت GEMINI_API_KEY بـ ~/.zprofile"), seconds: 20)
-        }
-
         let args = CommandLine.arguments
+        if args.count == 1 || args[1].hasPrefix("-NS") || args[1].hasPrefix("-psn"), !settings.setup.ready { settings.show(.setup) }     // not in the tests, which pass flags
         if args.contains("--map") || args.contains("--page") {          // debugging: print what the model would see
             DispatchQueue.global().async {
                 if let app = Screen.targetApp() {
@@ -86,83 +91,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
     }
 
+    /// Short on purpose: what is used often, and the way to the settings. Filled in each time it opens, so it is never out of date.
     private func rebuildMenu() {
-        let menu = NSMenu()
-        menu.addItem(item(L("Talk / stop listening   (right ⌥)", "احكي / وقّف السمع   (⌥ اليمين)"), #selector(toggleListen)))
-        menu.addItem(item(L("Type a command", "اكتب أمر"), #selector(typeCommand)))
+        let menu = status.menu ?? NSMenu()
+        menu.removeAllItems()
+        menu.addItem(item(ui.micOn ? L("Stop listening", "أوقف الاستماع") : L("Talk", "تحدث"), #selector(toggleListen), "mic", hint: ui.hotkey.title))
+        menu.addItem(item(L("Type a command", "اكتب أمراً"), #selector(typeCommand), "keyboard"))
         menu.addItem(.separator())
-        let header = NSMenuItem(title: L("Safety mode", "وضع الأمان"), action: nil, keyEquivalent: ""); header.isEnabled = false
-        menu.addItem(header)
+        let modes = NSMenu()
         for mode in SafetyMode.allCases {
-            let mi = item("\(mode.title) — \(mode.detail)", #selector(setMode(_:)))
-            mi.tag = mode.rawValue
-            mi.state = mode == SafetyMode.current ? .on : .off
-            menu.addItem(mi)
+            let mi = item(mode.title, #selector(setMode(_:)), mode.symbol, hint: mode.detail)
+            mi.tag = mode.rawValue; mi.state = mode == SafetyMode.current ? .on : .off
+            modes.addItem(mi)
         }
-        menu.addItem(.separator())
-        let eh = NSMenuItem(title: L("Engine", "المحرك"), action: nil, keyEquivalent: ""); eh.isEnabled = false
-        menu.addItem(eh)
+        menu.addItem(submenu(L("Safety mode", "وضع الأمان"), "shield", modes))
+        let engines = NSMenu()
         for (i, e) in Engine.allCases.enumerated() {
-            let mi = item("\(e.title) — \(e.detail)", #selector(setEngine(_:)))
-            mi.tag = i
-            mi.state = e == Engine.current ? .on : .off
-            menu.addItem(mi)
+            let mi = item(e.title, #selector(setEngine(_:)), e.symbol, hint: e.detail)
+            mi.tag = i; mi.state = e == Engine.current ? .on : .off
+            engines.addItem(mi)
         }
-        let pi = item("\(Look.title) — \(Look.detail)", #selector(togglePictures)); pi.state = Look.wanted ? .on : .off
-        menu.addItem(pi)
+        menu.addItem(submenu(L("Engine", "المحرك"), "bolt", engines))
+        let s = item(L("Settings…", "الإعدادات…"), #selector(openSettings), "gearshape"); s.keyEquivalent = ","
+        menu.addItem(s)
         menu.addItem(.separator())
-        let bh = NSMenuItem(title: L("Open websites in", "افتح المواقع بـ"), action: nil, keyEquivalent: ""); bh.isEnabled = false
-        menu.addItem(bh)
-        for b in Browser.installed {
-            let mi = item(b.name, #selector(setBrowser(_:)))
-            mi.representedObject = b.id; mi.image = b.icon
-            mi.state = b == Browser.current ? .on : .off
-            menu.addItem(mi)
-        }
-        menu.addItem(.separator())
-        let lh = NSMenuItem(title: L("Language", "اللغة"), action: nil, keyEquivalent: ""); lh.isEnabled = false
-        menu.addItem(lh)
-        for (i, l) in Lang.allCases.enumerated() {
-            let mi = item(l.title, #selector(setLang(_:)))
-            mi.tag = i
-            mi.state = l == Lang.current ? .on : .off
-            menu.addItem(mi)
-        }
-        menu.addItem(.separator())
-        menu.addItem(item(L("Reset panel position", "رجّع الشريط لمكانه"), #selector(resetPanel)))
-        menu.addItem(item(L("Open log", "افتح السجل"), #selector(openLog)))
-        menu.addItem(item(L("Quit Mousify", "اطلع من Mousify"), #selector(quit)))
+        let q = item(L("Quit Mousify", "إنهاء Mousify"), #selector(quit), nil); q.keyEquivalent = "q"
+        menu.addItem(q)
         menu.delegate = self
+        menu.userInterfaceLayoutDirection = Lang.current == .ar ? .rightToLeft : .leftToRight
         status.menu = menu
     }
-    private func item(_ t: String, _ s: Selector) -> NSMenuItem {
-        let m = NSMenuItem(title: t, action: s, keyEquivalent: ""); m.target = self; return m
+    private func submenu(_ title: String, _ symbol: String, _ menu: NSMenu) -> NSMenuItem {
+        let mi = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        mi.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil); mi.submenu = menu
+        return mi
+    }
+    private func item(_ t: String, _ s: Selector, _ symbol: String?, hint: String = "") -> NSMenuItem {
+        let m = NSMenuItem(title: t, action: s, keyEquivalent: ""); m.target = self
+        if let symbol { m.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        if #available(macOS 14.4, *), !hint.isEmpty { m.subtitle = hint }
+        return m
+    }
+    /// Never seen, as Mousify has no menu bar of its own, but without it ⌘V, ⌘C, ⌘A and ⌘W do nothing in its windows.
+    private func setupEditMenu() {
+        let edit = NSMenu()
+        for (key, action) in [("x", #selector(NSText.cut(_:))), ("c", #selector(NSText.copy(_:))), ("v", #selector(NSText.paste(_:))), ("a", #selector(NSText.selectAll(_:))), ("w", #selector(NSWindow.performClose(_:)))] {
+            edit.addItem(NSMenuItem(title: key, action: action, keyEquivalent: key))
+        }
+        let holder = NSMenuItem(); holder.submenu = edit
+        let main = NSMenu(); main.addItem(NSMenuItem()); main.addItem(holder)
+        NSApp.mainMenu = main
     }
     @objc private func toggleListen() { agent.hotkey() }
     @objc private func typeCommand() { ui.typing = true; panel.focusForTyping(true) }
     @objc private func setMode(_ sender: NSMenuItem) {
         if let m = SafetyMode(rawValue: sender.tag) { SafetyMode.current = m; ui.mode = m }
-        rebuildMenu()
     }
-    @objc private func setEngine(_ sender: NSMenuItem) {
-        agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
-    }
-    @objc private func togglePictures() { agent.setPictures(!Look.wanted); rebuildMenu() }
-    @objc private func setBrowser(_ sender: NSMenuItem) {
-        guard let b = Browser.installed.first(where: { $0.id == sender.representedObject as? String }) else { return }
-        Browser.choose(b); ui.browser = b; rebuildMenu()
-    }
-    @objc private func setLang(_ sender: NSMenuItem) {
-        let l = Lang.allCases[sender.tag]
-        Lang.current = l; ui.lang = l
-        ui.mode = SafetyMode.current                 // re-publish so titles redraw in the new language
-        rebuildMenu()
-    }
-    @objc private func openLog() { NSWorkspace.shared.open(Log.url) }
-    @objc private func resetPanel() { panel.resetPosition() }
+    @objc private func setEngine(_ sender: NSMenuItem) { agent.setEngine(Engine.allCases[sender.tag]) }
+    @objc private func openSettings() { settings.show() }
     @objc private func quit() { NSApp.terminate(nil) }
 
-    // MARK: hotkey — tap the right Option key alone
+    // MARK: hotkey — tap the chosen key alone (the right Option key at first)
 
     private func setupHotkey() {
         let handler: (NSEvent) -> Void = { [weak self] e in self?.key(e) }
@@ -172,10 +161,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func key(_ e: NSEvent) {
         if e.type == .keyDown { optClean = false; return }
-        guard e.keyCode == 61 else { optClean = false; return }          // 61 = right Option
-        let down = e.modifierFlags.contains(.option)
+        let hot = ui.hotkey
+        guard e.keyCode == hot.code else { optClean = false; return }
+        let down = e.modifierFlags.contains(hot.flag)
         if down {
-            optDownAt = Date(); optClean = e.modifierFlags.intersection([.command, .control, .shift]).isEmpty
+            optDownAt = Date(); optClean = e.modifierFlags.intersection([.option, .command, .control, .shift]).subtracting(hot.flag).isEmpty
         } else if optClean, let t = optDownAt, Date().timeIntervalSince(t) < 0.45 {
             optClean = false
             agent.hotkey()
@@ -184,11 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 extension AppDelegate: NSMenuDelegate {
-    func menuWillOpen(_ menu: NSMenu) {
-        for mi in menu.items where mi.action == #selector(setMode(_:)) { mi.state = mi.tag == SafetyMode.current.rawValue ? .on : .off }
-        for mi in menu.items where mi.action == #selector(togglePictures) { mi.state = Look.wanted ? .on : .off }
-        for mi in menu.items where mi.action == #selector(setBrowser(_:)) { mi.state = mi.representedObject as? String == Browser.current?.id ? .on : .off }
-    }
+    func menuNeedsUpdate(_ menu: NSMenu) { rebuildMenu() }
 }
 
 // tests (tools/live/brain.py): the prompt, the tools and the words that need an OK, without starting the app
