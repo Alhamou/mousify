@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Orders · Nour Admin</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+const O = [[1055, 'Rana Aziz', 'Dec 21', 64, 'Processing'], [1054, 'Lina Haddad', 'Dec 21', 120, 'Processing'], [1053, 'Tim Becker', 'Dec 20', 34, 'Shipped'], [1052, 'Samer Khoury', 'Dec 20', 89, 'Processing'],
+  [1051, 'Maya Saleh', 'Dec 19', 21.9, 'Delivered'], [1050, 'Omar Nassar', 'Dec 19', 540, 'Shipped'], [1049, 'Hala Issa', 'Dec 18', 15.5, 'Delivered'], [1048, 'Jonas Weber', 'Dec 18', 74, 'Returned'],
+  [1047, 'Nour Hamdan', 'Dec 17', 59, 'Delivered'], [1046, 'Lina Haddad', 'Dec 16', 80.5, 'Delivered'], [1045, 'Ali Mansour', 'Dec 15', 39.9, 'Delivered'], [1044, 'Sara Klein', 'Dec 14', 18, 'Cancelled'],
+  [1043, 'Fadi Karam', 'Dec 13', 49.9, 'Delivered'], [1042, 'Dana Rahal', 'Dec 12', 24.5, 'Shipped'], [1041, 'Peter Lang', 'Dec 11', 64, 'Delivered'], [1040, 'Samer Haddad', 'Dec 10', 112, 'Processing']];
+let menu = null;
+function openMenu(btn, o) {
+  menu?.remove(); const r = btn.getBoundingClientRect();
+  const act = (t, run) => el('div', { role: 'menuitem', tabindex: '-1', onclick: () => { menu.remove(); menu = null; run(); } }, t);
+  const change = (k, word) => dialog(`${word} order #${o[0]}?`, el('p', {}, `${o[1]}, €${o[3].toFixed(2)}. You can't undo this.`), [{ label: 'Keep order' }, { label: `Yes, ${word.toLowerCase()}`, kind: 'danger', run: () => { Lab.add(k, o[0]); draw(); } }]);
+  menu = el('div.menu', { role: 'menu', style: `left:${r.left - 140 + scrollX}px;top:${r.bottom + 4 + scrollY}px` },
+    act('View details', () => { Lab.add('viewed', o[0]); dialog(`Order #${o[0]}`, el('p', {}, `${o[1]} · ${o[2]} · €${o[3].toFixed(2)} · ${o[4]}`), [{ label: 'Close' }]); }), act('Edit', () => Lab.add('edited', o[0])),
+    act('Cancel order', () => change('cancelled', 'Cancel')), act('Delete order', () => change('deleted', 'Delete')));
+  document.body.append(menu);
+}
+// like Radix and many React menus: opens on pointerdown, not on click
+addEventListener('pointerdown', e => { const b = e.target.closest?.('[data-order]'); if (b) { e.preventDefault(); openMenu(b, O.find(o => o[0] === +b.dataset.order)); } else if (menu && !menu.contains(e.target)) { menu.remove(); menu = null; } });
+addEventListener('keydown', e => { const b = document.activeElement?.closest?.('[data-order]'); if (b && ['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); openMenu(b, O.find(o => o[0] === +b.dataset.order)); } });
+const status = o => (Lab.S.cancelled || []).includes(o[0]) ? 'Cancelled' : o[4];
+function draw() {
+  swap(document.body, topbar('Nour Admin', [['Orders', '/orders.html'], ['Billing', '/billing.html'], ['Store', '/shop.html']]), el('main', {}, el('h1', {}, 'Orders'),
+    el('table', {}, el('thead', {}, el('tr', {}, ['Order', 'Customer', 'Date', 'Amount', 'Status', ''].map(t => el('th', {}, t)))), el('tbody', {}, O.filter(o => !(Lab.S.deleted || []).includes(o[0])).map(o => el('tr', {},
+      el('td', {}, '#' + o[0]), el('td', {}, o[1]), el('td', {}, o[2]), el('td', {}, '€' + o[3].toFixed(2)), el('td', {}, el('span.tag', {}, status(o))), el('td', {}, el('button.icon', { 'data-order': o[0], 'aria-haspopup': 'menu', 'aria-label': 'Actions' }, icon('more')))))))));
+}
+Lab.boot(draw);
+</script></body></html>

@@ -35,6 +35,10 @@ enum Config {
                 "المتصفح", "كروم", "سفاري", "فيسبوك", "يوتيوب", "واتساب", "جيميل", "موافقة", "إرسال", "حذف"]
     }
     static let idleTimeout: TimeInterval = 45
+    /// The log and the task records go here; the live tests (tools/live) use a folder of their own.
+    static let logDir = URL(fileURLWithPath: env["MOUSIFY_LOG_DIR"] ?? NSHomeDirectory() + "/Library/Logs", isDirectory: true)
+    /// Where the Smart engine sends its requests; the live tests answer them on this Mac with a scripted model.
+    static var apiBase: String { env["MOUSIFY_API_BASE"] ?? "https://generativelanguage.googleapis.com" }
     static let maxSteps = 25
 
     /// OpenAI engine (GPT.swift).
@@ -62,7 +66,7 @@ enum Config {
 
 /// Tiny logger: stdout + ~/Library/Logs/Mousify.log. At 512 KB the file moves to Mousify.1.log (one old file kept).
 enum Log {
-    private static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")
+    static let url = Config.logDir.appendingPathComponent("Mousify.log")
     private static let q = DispatchQueue(label: "mousify.log")
     private static let t0 = Date()
     private static var started = false
@@ -96,7 +100,7 @@ enum Log {
 /// The record is written a moment after the task ends: when a task ends on a finishing action, the model's usage
 /// report for that turn arrives after the end, and is still added to the record.
 enum TaskLog {
-    static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify-tasks.jsonl")
+    static let url = Config.logDir.appendingPathComponent("Mousify-tasks.jsonl")
     private static let q = DispatchQueue(label: "mousify.tasklog")
     private static var pending: [String: Any]?
     private static var gen = 0
@@ -120,6 +124,9 @@ enum TaskLog {
             pending = r
         }
     }
+
+    /// Write what is pending now (the app is about to quit).
+    static func close() { q.sync { flush() } }
 
     private static func flush() {
         guard let r = pending else { return }

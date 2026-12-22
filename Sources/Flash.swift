@@ -205,7 +205,7 @@ final class FlashSession: ModelSession {
             "generationConfig": ["thinkingConfig": ["thinkingLevel": Config.flashThinking]],
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
-        var req = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(Config.flashModel):generateContent")!)
+        var req = URLRequest(url: URL(string: "\(Config.apiBase)/v1beta/models/\(Config.flashModel):generateContent")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")

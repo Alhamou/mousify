@@ -1,0 +1,33 @@
+# Builds Mousify and lets it drive Safari on the test website (tools/live), with scripted decisions: no API key needed.
+name: Live tests
+on:
+  push:
+    branches: [claude/project-thread-vfys7v]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  hands:
+    runs-on: macos-26
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: python3 tools/live/run.py --restart --shard ${{ matrix.shard }}/4 --show all --out "$RUNNER_TEMP/live"
+  explore:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          swiftc -O -swift-version 5 -target arm64-apple-macos14 $(ls Sources/*.swift | grep -v main.swift) tools/live/explore/main.swift -o /tmp/explore 2>&1 | grep -v warning | head -60
+          python3 tools/live/serve.py >/dev/null 2>&1 &
+          sleep 1; /tmp/explore
+          screencapture -x -t jpg /tmp/s.jpg && sips -Z 720 -s formatOptions 45 /tmp/s.jpg --out /tmp/t.jpg >/dev/null && echo "::group::screen" && base64 -i /tmp/t.jpg && echo && echo "::endgroup::"

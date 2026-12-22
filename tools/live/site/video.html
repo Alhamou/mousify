@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Watch · Playhouse</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>.stage{background:#0b0d12;border-radius:14px;color:#fff;padding:16px}.screen{height:330px;border-radius:8px;background:radial-gradient(circle at 30% 30%,#39507a,#10141f)}.bar{display:flex;gap:10px;align-items:center;margin-top:12px}.bar button{background:none;border:0;color:#fff;line-height:0}.seek{flex:1;height:18px;display:flex;align-items:center;cursor:pointer}.seek div{height:5px;width:100%;background:#ffffff40;border-radius:9px}.seek i{display:block;height:5px;background:#ff4d4d;border-radius:9px}</style>
+<body><script>
+const V = [['v1', 'Damascus from above', 372], ['v2', 'How to make kibbeh', 640], ['v3', 'Oud lesson 1', 905], ['v4', 'Berlin at night', 248]], mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+let menu = false, tick;
+const st = () => ({ id: 'v1', playing: true, muted: false, t: 35, speed: 1, full: false, ...(Lab.S.player || {}) }), set = o => { Lab.put('player', { ...st(), ...o }); draw(); };
+function draw() {
+  const s = st(), v = V.find(x => x[0] === s.id), next = V[(V.indexOf(v) + 1) % V.length]; document.title = v[1] + ' · Playhouse';
+  // real players: icon-only buttons, a div slider that takes clicks and arrow keys
+  const seek = el('div.seek', { role: 'slider', tabindex: '0', 'aria-label': 'Seek', 'aria-valuemin': '0', 'aria-valuemax': String(v[2]), 'aria-valuenow': String(Math.round(s.t)), 'aria-valuetext': `${mmss(s.t)} of ${mmss(v[2])}`,
+    onclick: e => { const r = e.currentTarget.getBoundingClientRect(); set({ t: Math.round((e.clientX - r.left) / r.width * v[2]) }); }, onkeydown: e => { const d = { ArrowRight: 5, ArrowLeft: -5 }[e.key]; if (d) { e.preventDefault(); set({ t: Math.max(0, Math.min(v[2], s.t + d)) }); $('.seek').focus(); } } }, el('div', {}, el('i', { style: `width:${s.t / v[2] * 100}%` })));
+  swap(document.body, topbar('Playhouse', [['Home', '/video.html'], ['Library', '/video.html']]), el('main', { style: 'display:grid;grid-template-columns:1fr 300px;gap:24px' }, el('div', {}, el('div.stage', {}, el('div.screen'), el('div.bar', { style: 'position:relative' },
+      el('button.' + (s.playing ? 'pause' : 'play') + '-btn', { onclick: () => set({ playing: !s.playing }) }, icon(s.playing ? 'pause' : 'play')), el('button', { title: 'Next video', onclick: () => set({ id: next[0], t: 0, playing: true }) }, icon('skip-forward')),
+      el('button', { onclick: () => set({ muted: !s.muted }) }, icon(s.muted ? 'volume-x' : 'volume')), el('span', {}, `${mmss(s.t)} / ${mmss(v[2])}`), seek,
+      el('button', { 'aria-label': 'Settings', 'aria-expanded': String(menu), onclick: () => { menu = !menu; draw(); } }, icon('settings')), el('button', { 'aria-label': 'Full screen', onclick: () => set({ full: !s.full }) }, icon('maximize')),
+      menu && el('div.menu', { role: 'menu', style: 'right:40px;bottom:44px;color:#111' }, [0.5, 1, 1.25, 1.5, 2].map(x => el('div', { role: 'menuitemradio', 'aria-checked': String(s.speed === x), tabindex: '-1', style: 'padding:8px 12px;cursor:pointer', onclick: () => { menu = false; set({ speed: x }); } }, `Speed ${x}×`))))),
+      el('h1', { style: 'margin-top:18px' }, v[1]), el('p.soft', {}, '18,204 views · 2 weeks ago')),
+    el('aside', {}, el('h2', { style: 'margin-top:0' }, 'Up next'), V.filter(x => x !== v).map(x => el('div.card', { style: 'margin-bottom:10px;cursor:pointer', onclick: () => set({ id: x[0], t: 0, playing: true }) }, el('b', {}, x[1]), el('div.soft', {}, mmss(x[2])))))));
+}
+Lab.boot(draw);
+</script></body></html>

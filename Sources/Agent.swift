@@ -401,7 +401,9 @@ final class Agent {
             if asked && !recycle { awaitingReply = true }
             if recycle { closeSession(); ensureSession() }   // fresh, small context for the next command
             if onTaskEnd?() == true { return }
-            if exitWhenDone { DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { NSApp.terminate(nil) } }   // after the task record is written (2.5 s)
+            if exitWhenDone {      // Live reports the usage of a finishing turn late: give the task record time to get it
+                DispatchQueue.main.asyncAfter(deadline: .now() + (Engine.current == .live ? 3.2 : 0.4)) { TaskLog.close(); NSApp.terminate(nil) }
+            }
         }
     }
 

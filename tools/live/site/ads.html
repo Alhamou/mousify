@@ -1,0 +1,23 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>مدير الإعلانات</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+// The shape of the real session that failed: the account in front is not the one the user means, every section takes a
+// moment to load, and "verified" is only said on the account's settings page.
+const A = [{ id: 'sham', name: 'متجر الشام', kind: 'مدير أعمال', verified: true, spent: '٤٢٠' }, { id: 'karim', name: 'Karim Hamwi', kind: 'حساب إعلاني', verified: false, spent: '٦١٫٥' }, { id: 'kshop', name: 'Karim Shop', kind: 'حساب إعلاني', verified: true, spent: '٩٨' }];
+const C = [['ny', 'حملة رأس السنة'], ['ny2', 'حملة رأس السنة - إعادة استهداف'], ['win', 'تخفيضات الشتاء'], ['app', 'تحميل التطبيق']];
+let view = 'campaigns', loading = false, picker = false;
+const acc = () => A.find(a => a.id === (Lab.S.account || 'sham')), live = () => ({ ny: true, ny2: true, win: true, app: false, ...(Lab.S.live || {}) });
+const go = v => { view = v; picker = false; loading = true; Lab.put('view', v); draw(); setTimeout(() => { loading = false; draw(); }, 1400); };
+function draw() {
+  document.title = acc().name + ' · مدير الإعلانات';
+  swap(document.body, el('header.top', {}, el('strong', {}, 'مدير الإعلانات'),
+    el('div', { style: 'position:relative' }, el('button', { 'aria-haspopup': 'dialog', 'aria-expanded': String(picker), onclick: () => { picker = !picker; draw(); } }, `${acc().name} ▾`),
+      picker && el('div.menu', { role: 'dialog', 'aria-label': 'تبديل الحساب', style: 'width:300px' }, A.map(a => el('div', { role: 'menuitem', tabindex: '0', onclick: () => { Lab.put('account', a.id); go('campaigns'); } }, el('b', {}, a.name), el('div.soft', {}, a.kind)))))),
+    el('main', { style: 'display:grid;grid-template-columns:190px 1fr;gap:24px' }, el('nav', { 'aria-label': 'الأقسام', style: 'display:grid;gap:8px;align-content:start' },
+      [['campaigns', 'الحملات'], ['billing', 'الفواتير والدفع'], ['account', 'إعدادات الحساب']].map(([k, t]) => el('button' + (view === k ? '.primary' : ''), { onclick: () => go(k) }, t))),
+      el('section', {}, loading ? el('div.spin', { role: 'progressbar', 'aria-label': 'جاري التحميل' }) : { campaigns, billing, account }[view]())));
+}
+const campaigns = () => [el('h1', {}, 'الحملات'), el('table', {}, el('tr', {}, ['', 'الحملة', 'الحالة'].map(t => el('th', {}, t))), C.map(([k, t]) => el('tr', {}, el('td', {}, el('button.switch', { role: 'switch', 'aria-checked': String(live()[k]), 'aria-label': t, onclick: () => { Lab.put('live', { ...live(), [k]: !live()[k] }); draw(); } })), el('td', {}, t), el('td', {}, live()[k] ? 'شغّالة' : 'متوقفة'))))];
+const billing = () => [el('h1', {}, 'الفواتير والدفع'), el('p.big', {}, `المبلغ المصروف هذا الشهر: ${acc().spent} يورو`)];
+const account = () => [el('h1', {}, 'إعدادات الحساب'), el('div.card', {}, el('h3', {}, acc().name), el('p.soft', {}, acc().kind), el('h2', {}, 'الأمان'), el('p', {}, 'حالة التوثيق: ', el('b' + (acc().verified ? '.ok' : '.bad'), {}, acc().verified ? 'تم التوثيق' : 'غير موثّق')))];
+Lab.boot(draw);
+</script></body></html>

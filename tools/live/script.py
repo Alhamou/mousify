@@ -1,0 +1,214 @@
+"""A model that always decides right: it plays a scenario's `solve` steps through Mousify's Smart engine.
+
+Mousify sends it the same generateContent requests a real model gets, and it answers with the same function calls. It only
+knows what Mousify tells it: an element that is not in the SCREEN text can't be clicked. So when a scenario fails here, the
+eyes (ScreenMap) or the hands (Actions) are to blame, not the understanding.
+"""
+import json
+import re
+
+LINE = re.compile(r'^(\d+) (\S+) "([^"]*)"(?: in "([^"]*)")?(.*?)(?: @(-?\d+),(-?\d+))?$')
+PASSIVE = {"text", "h", "img", "row", "cell"}
+
+
+class Lost(Exception):
+    """The next step can't be done with what is on screen."""
+
+
+def norm(s): return re.sub(r"\s+", " ", s or "").strip().lower()
+
+
+class Item:
+    def __init__(self, m):
+        self.id, self.role, self.label, self.place, self.state = int(m[1]), m[2], m[3], m[4] or "", m[5]
+        self.x, self.y = int(m[6] or 0), int(m[7] or 0)
+
+
+class Script:
+    def __init__(self, scenario):
+        self.s = scenario
+        self.players = {}                 # command number -> generator
+        self.screen, self.page, self.items = "", "", []
+        self.trouble = None               # why the script could not go on
+        self.requests = []                # (what the model saw, what it should do): replayed against real models
+        self.tools = {}
+
+    # ---- the conversation
+
+    def __call__(self, body):
+        self.tools = {f["name"]: f for g in body.get("tools", []) for f in g.get("functionDeclarations", [])}
+        number, given = self.read(body["contents"])
+        fresh = number not in self.players
+        if fresh:
+            self.players[number] = self.play(self.s.solve[min(number, len(self.s.solve) - 1)])
+        try:
+            name, args = next(self.players[number]) if fresh else self.players[number].send(given)
+        except StopIteration:
+            name, args = "done", {}
+        if fresh:
+            last = self.s.solve[min(number, len(self.s.solve) - 1)][-1]["do"]
+            args = {**args, "intent": self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done"}
+        self.requests.append({"scenario": self.s.id, "contents": body["contents"], "expect": {"name": name, "args": args}})
+        size = len(json.dumps(body, ensure_ascii=False))
+        return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}", "name": name, "args": args}}]}}],
+                "usageMetadata": {"promptTokenCount": size // 4, "candidatesTokenCount": 30}}
+
+    def read(self, contents):
+        """Which command this is about, and the answer to our last call; keeps the newest screen."""
+        spoken, given = "", {}
+        for turn in contents:
+            for part in turn.get("parts", []):
+                text = part.get("text", "")
+                if "SCREEN app=" in text:
+                    self.look(text[text.index("SCREEN app="):].split("\n\nCOMMAND")[0])
+                if "COMMAND (" in text:
+                    spoken = text.rsplit("): ", 1)[-1].strip()
+                if "functionResponse" in part:
+                    given = part["functionResponse"].get("response", {})
+        if str(given.get("screen", "")).startswith("SCREEN"):
+            self.look(given["screen"])
+        return (self.s.say.index(spoken) if spoken in self.s.say else 0), given
+
+    def look(self, screen):
+        self.screen = screen
+        self.items = [Item(m) for m in map(LINE.match, screen.split("\n")[1:]) if m]
+
+    # ---- the steps
+
+    def play(self, steps):
+        try:
+            for st in steps:
+                yield from getattr(self, "do_" + st["do"])(st)
+        except Lost as e:
+            self.trouble = str(e)
+            yield "answer", {"text": f"SCRIPT: {e}"}
+
+    def call(self, name, args, refuse=False):
+        given = yield name, args
+        if ("error" in given) != refuse:
+            raise Lost(f"{name} {args.get('label', args.get('text', ''))}: {given.get('error', 'was not refused')}")
+        return given
+
+    def spot(self, on, near=None, role=None):
+        """The element a careful person would pick, or None when it is not on screen."""
+        want, best = norm(on), {}
+        for it in self.items:
+            label = norm(it.label)
+            bare = re.sub(r"^icon:", "", re.sub(r" \[(on|off)\]$", "", label.split("=")[0]))
+            rank = 0 if want in (label, bare) else 1 if label.startswith(want) else 2 if want in label else None
+            if rank is not None and (role is None or it.role == role):
+                best.setdefault((rank, it.role in PASSIVE), []).append(it)
+        if not best:
+            return None
+        found = best[min(best)]
+        if near:
+            home = [it for it in self.items if norm(near) in norm(it.label)]
+            inside = [it for it in found if norm(near) in norm(it.place)]
+            if inside:
+                return inside[0]
+            if not home:
+                return None
+            h = home[0]                                       # same row first, then the next one in reading order
+            row = [it for it in found if abs(it.y - h.y) < 16] or [it for it in found if it.id > h.id and it.y - h.y < 120]
+            return min(row, key=lambda it: (abs(it.x - h.x) if abs(it.y - h.y) < 16 else 0, it.id)) if row else None
+        return found[0]
+
+    def find(self, on, near=None, role=None):
+        """Not in view: go to the text, wait for a late page, scroll on. That is what a person would try, too."""
+        for way in ("scroll_to", "wait", "bottom", "scroll_to", "wait", "bottom", "scroll_to", None):
+            it = self.spot(on, near, role)
+            if it:
+                return it
+            if way == "scroll_to":
+                yield "scroll_to", {"text": near or on}
+            elif way == "wait":
+                yield "wait", {"seconds": 1.5}
+            elif way == "bottom":
+                yield "scroll", {"direction": "bottom"}
+        raise Lost(f"not on screen: {on}" + (f" next to {near}" if near else ""))
+
+    def knows(self, tool, word):
+        return word in json.dumps(self.tools.get(tool, {}))
+
+    def do_click(self, st):
+        it = yield from self.find(st["on"], st.get("near"), st.get("role"))
+        more = {k: True for k in ("double", "right") if st.get(k)}
+        yield from self.call("click", {"id": it.id, "label": it.label, **more})
+
+    def do_fill(self, st):
+        it = yield from self.find(st["on"], st.get("near"))
+        yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"], **({"submit": True} if st.get("submit") else {})}, refuse=bool(st.get("refuse")))
+
+    def do_type(self, st):
+        yield from self.call("type_text", {"text": st["text"]})
+
+    def do_choose(self, st):
+        it = yield from self.find(st["on"])
+        if self.knows("type_text", "select"):
+            yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"]})
+            return
+        yield from self.call("click", {"id": it.id, "label": it.label})
+        option = self.spot(st["text"], role="mitem") or self.spot(st["text"], role="text")
+        if option:
+            yield from self.call("click", {"id": option.id, "label": option.label})
+        else:                                                   # the list is open but not on the map: type its first letters
+            yield from self.call("type_text", {"text": st["text"]})
+            yield from self.call("press_keys", {"combo": "return"})
+
+    def do_slide(self, st):
+        if not self.knows("type_text", "slider"):
+            yield from self.play_old(st)
+            return
+        it = yield from self.find(st["on"])
+        yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"]})
+
+    def do_date(self, st):
+        if not self.knows("type_text", "date"):
+            yield from self.play_old(st)
+            return
+        it = yield from self.find(st["on"])
+        yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"]})
+
+    def play_old(self, st):
+        for step in st["old"]:
+            yield from getattr(self, "do_" + step["do"])(step)
+
+    def do_hover(self, st):
+        it = yield from self.find(st["on"])
+        yield from self.call("hover" if "hover" in self.tools else "click", {"id": it.id, "label": it.label})
+        yield from self.do_click({"on": st["item"]})
+
+    def do_drag(self, st):
+        if "drag" not in self.tools:
+            raise Lost("Mousify can't drag")
+        a = yield from self.find(st["on"])
+        b = yield from self.find(st["to"])
+        yield from self.call("drag", {"id": a.id, "label": a.label, "to_id": b.id, "to_label": b.label})
+
+    def do_keys(self, st): yield from self.call("press_keys", {"combo": st["combo"]})
+    def do_scroll(self, st): yield from self.call("scroll", {"direction": st["where"]})
+    def do_show(self, st): yield from self.call("scroll_to", {"text": st["text"]})
+    def do_wait(self, st): yield from self.call("wait", {"seconds": st["seconds"]})
+    def do_open_app(self, st): yield from self.call("open_app", {"name": st["name"]})
+    def do_quit_app(self, st): yield from self.call("quit_app", {"name": st["name"]})
+    def do_answer(self, st): yield "answer", {"text": st["text"]}
+    def do_ask(self, st): yield "ask", {"text": st["text"]}
+    def do_done(self, st): yield "done", {}
+
+    def do_go(self, st):
+        if "open_url" in self.tools:
+            yield from self.call("open_url", {"url": st["url"]})
+            return
+        yield from self.call("press_keys", {"combo": "cmd+l"})
+        yield from self.call("type_text", {"text": st["url"], "submit": True})
+
+    def do_see(self, st):
+        for n in range(6):
+            if norm(st["text"]) in norm(self.screen) or norm(st["text"]) in norm(self.page):
+                return
+            if n % 2 == 0:
+                given = yield "read_page", {}
+                self.page = given.get("page", "")
+            else:
+                yield "wait", {"seconds": 1.5}
+        raise Lost(f"can't read “{st['text']}” on the page")

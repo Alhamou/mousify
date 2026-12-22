@@ -38,6 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+        if let i = args.firstIndex(of: "--press"), i + 1 < args.count {   // tests: one shortcut in the front app
+            DispatchQueue.global().async {
+                if let app = Screen.targetApp() { Actions.activate(app); _ = Actions.press(args[i + 1]); usleep(300_000) }
+                exit(0)
+            }
+            return
+        }
         agent.exitWhenDone = args.contains("--exit")
         if let i = args.firstIndex(of: "--text"), i + 1 < args.count {
             // several commands: "first || second || third" run one after another
@@ -135,7 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ui.mode = SafetyMode.current                 // re-publish so titles redraw in the new language
         rebuildMenu()
     }
-    @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")) }
+    @objc private func openLog() { NSWorkspace.shared.open(Log.url) }
     @objc private func resetPanel() { panel.resetPosition() }
     @objc private func quit() { NSApp.terminate(nil) }
 
