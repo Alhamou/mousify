@@ -99,6 +99,9 @@ final class Agent {
     private var resumed: Set<Int> = []         // work: and the plans it went on with all the same
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
     private var lastChanges: (did: [String], at: Date) = ([], .distantPast)      // work: what the request before this one changed
+    private var kept: [URL] = []               // work: the files that were saved or moved last («ابعتها», "send it")
+    private var toldUser = false               // work: the app itself has said in this task what was done
+    private var filed = ""                     // work: what the last of these calls did, for the working memory
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -182,7 +185,7 @@ final class Agent {
                 if m.hash != lastSentHash { ctx = told(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
                 ctx += Prompt.first + "\n\n"
             }
-            live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
+            live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + (Speech.isStandard(text) ? ", in \(Speech.standard): answer in it" : "") + "): " + text, turnComplete: true)
             askedModel = Date()
         }
     }
@@ -269,7 +272,7 @@ final class Agent {
             if (self.ui.phase == .working || self.ui.phase == .approval) && self.bargeArmed {
                 self.barge += t
                 let words = self.barge.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map { $0.lowercased() }
-                let stop: Set<String> = ["وقف", "وقّف", "وقفي", "خلص", "خلاص", "بس", "stop", "cancel", "توقف", "اوقف"]
+                let stop: Set<String> = ["وقف", "وقّف", "وقفي", "خلص", "خلاص", "بس", "stop", "cancel", "توقف", "توقّف", "اوقف", "أوقف", "قف", "كفى", "إلغاء"]
                 if words.count <= 3, words.contains(where: { stop.contains($0) }) {
                     Log.d("heard stop word: \(self.barge)"); self.barge = ""; self.stopTask(); return
                 }
@@ -299,12 +302,13 @@ final class Agent {
         else { s.connect(apiKey: key, system: Prompt.system, tools: Prompt.tools) }
         // each command gets a fresh session; carry a short memory of the last commands for follow-ups
         memory.removeAll { Date().timeIntervalSince($0.at) > 30 * 60 }
-        let note: String? = memory.isEmpty ? nil : "MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n"
+        let topic = Files.topic.map { "TOPIC FOLDER: \(Files.short($0)) (screenshots and files go there unless the user names another place)" }
+        let note: String? = memory.isEmpty ? topic : "MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n"
             + memory.map { m -> String in
                 let mins = Int(Date().timeIntervalSince(m.at) / 60)
                 return "- " + (mins >= 1 ? "(\(mins) min ago) " : "") + m.text + (m.place.isEmpty ? "" : "\n  ended on: \(m.place)")
             }.joined(separator: "\n")
-            + (lastOpened.isEmpty ? "" : "\nLAST ITEM YOU OPENED: \(lastOpened)")
+            + (lastOpened.isEmpty ? "" : "\nLAST ITEM YOU OPENED: \(lastOpened)") + (topic.map { "\n" + $0 } ?? "")
         work.async { [self] in
             lastSentHash = nil
             if let note { s.sendText(note, turnComplete: false); if Config.env["MOUSIFY_DEBUG"] != nil { Log.d(note) } }
@@ -416,7 +420,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; costKnown = false; turns = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
-        request = ""; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
+        request = ""; toldUser = false; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -427,7 +431,7 @@ final class Agent {
         if recycle { sessionGen += 1 }      // retire the session now: calls still queued for it must not run
         let result = lastResult; lastResult = ""
         let did = trace, meant = intent, item = opened
-        lastChanges = (worked ? did.filter { l in !["read ", "looked ", "scrolled ", "showed "].contains { l.hasPrefix($0) } } : [], Date())
+        lastChanges = (worked ? did.filter { l in !["read ", "looked ", "scrolled ", "showed ", "saved "].contains { l.hasPrefix($0) } } : [], Date())
         let secs = Date().timeIntervalSince(taskStart)
         let asked = endCall == "ask"
         let record: [String: Any] = [
@@ -485,6 +489,7 @@ final class Agent {
         askedModel = nil
         let s = said.trimmingCharacters(in: .whitespacesAndNewlines), talked = !s.isEmpty && !finishedByModel
         let asks = talked && (s.hasSuffix("?") || s.hasSuffix("؟"))
+        if talked, taskActive, toldUser, !asks, !isQuestion { Log.d("  💬 (aloud, not shown) \(s)"); said = ""; endTask("done"); return }      // the user knows already
         if talked {      // instead of calling answer or ask: show it rather than lose it, and keep the session for the reply to a question
             Log.d("  💬 (aloud) \(s)")
             DispatchQueue.main.async { self.ui.show(asks ? .question : .answer, s) }
@@ -605,6 +610,7 @@ final class Agent {
             for k in ["page", "seen", "words"] { if let t = result[k] as? String { shown += "\n" + t } }
             if result["error"] == nil, let line = describe(c) { trace.append(line); madeUp(by: c) }
             if result["error"] != nil, Agent.changing.contains(c.name), !guards.dropFirst(objections).contains(where: { $0.hasPrefix("already") }) { failed = true }     // what is on already needs no click
+            if result["error"] == nil, Agent.filing.contains(c.name) { worked = true }          // these say themselves whether it went well, and change nothing on screen
             if result["error"] == nil, s != .none {
                 acted += 1
                 if ["open_url", "open_app", "quit_app"].contains(c.name) { worked = true } else if Agent.changing.contains(c.name) { pending = true }      // the first three say themselves whether it went well
@@ -702,7 +708,7 @@ final class Agent {
             let lost = !Names.numbers(request).isSubset(of: Names.numbers("\(intent) \(doneWhen)"))      // a date or a price that isn't in its goal gets lost on the way
             let missing = r["error"] == nil ? stillOwed() : []
             r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + (lost ? " | in the user's words: «\(request)»" : "") +
-                (missing.isEmpty ? "" : " | NOT DONE YET: \(missing.prefix(3).map(\.line).joined(separator: ", "))") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
+                (missing.isEmpty ? "" : " | NOT DONE YET: \(missing.prefix(3).map(\.line).joined(separator: ", "))") + " | step \(steps)/\(Config.maxSteps)" + (Speech.tongue(request).map { " | answer in \($0)" } ?? "")
             last["response"] = r
             responses.append(last)
         }
@@ -716,7 +722,9 @@ final class Agent {
     // MARK: - understanding before acting (work)
 
     /// Calls that change something on screen. The first one of a request must say what the model understood.
-    private static let changing: Set<String> = ["click", "type_text", "press_keys", "drag", "open_url", "open_app", "quit_app"]
+    private static let changing: Set<String> = filing.union(["click", "type_text", "press_keys", "drag", "open_url", "open_app", "quit_app"])
+    /// Screenshots, folders and files (Capture, Files).
+    private static let filing: Set<String> = ["screenshot", "make_folder", "put_files", "send_files"]
 
     /// Take what the model declared about the request (first call: intent, kind, done_when; target whenever it is given).
     private func noteUnderstanding(_ c: LiveSession.Call) {
@@ -743,7 +751,7 @@ final class Agent {
                     "Before the first action of a request, say what you understood: fill intent, kind, target and done_when " +
                     "on this call (done_when = what must be true on screen, or what must be answered, at the end). Then call it again.")
         }
-        if ["click", "type_text", "press_keys", "open_app", "open_url", "drag"].contains(c.name), target.lowercased().contains("unclear"),
+        if ["click", "type_text", "press_keys", "open_app", "open_url", "drag", "screenshot", "put_files", "send_files"].contains(c.name), target.lowercased().contains("unclear"),
            guards.filter({ $0.hasPrefix("unclear target") }).count < 2 {
             return ("unclear target",
                     "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, " +
@@ -755,8 +763,9 @@ final class Agent {
         }
         if ["answer", "ask"].contains(c.name), UIModel.isArabic(request), let text = c.args["text"] as? String, !UIModel.isArabic(text),
            text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
-            return ("wrong language", "The user speaks Arabic. Write it in Syrian Arabic and call \(c.name) again.")
+            return ("wrong language", "The user speaks Arabic. Write it in \(Speech.tongue(request) ?? "Arabic") and call \(c.name) again.")
         }
+        if let why = refuseFiling(c) { return why }
         if ["ask", "answer"].contains(c.name), acted == 0, !callLog.contains("read_page"), Agent.misses(c.args["text"] as? String ?? ""), let m = map {
             let shut = unopened(m)
             if !shut.isEmpty || !away.isEmpty, warned.insert("did not look").inserted {
@@ -809,6 +818,38 @@ final class Agent {
         return nil
     }
 
+    /// The same for screenshots, folders and files. Each is from a real failure.
+    private func refuseFiling(_ c: LiveSession.Call) -> (tag: String, message: String)? {
+        func said(_ k: String) -> String { (c.args[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if ["ask", "answer"].contains(c.name) || c.name == "open_app" && said("name").lowercased() == "finder", Agent.aboutFiles(request),
+           !callLog.contains(where: ["put_files", "send_files", "make_folder"].contains), c.name == "open_app" || Agent.misses(said("text")), warned.insert("did not search the files").inserted {
+            return ("did not search the files", "Files and folders of the Mac are not on this screen. put_files and send_files look for them by themselves, in Documents, on the Desktop and in Downloads: call one of them now with the name the user said. " +
+                    "It tells you what is there when nothing fits. Only if the user doesn't mean files on this Mac, or only wants to see a folder, make the same call again.")
+        }
+        if c.name == "make_folder", UIModel.isArabic(request), !UIModel.isArabic(said("name")), !request.lowercased().contains(said("name").lowercased()), warned.insert("another name").inserted {
+            return ("another name", "The user said the name in Arabic. Call it exactly as they said it, in Arabic letters («\(request)»), not «\(said("name"))». Only if they want it in another language, make the same call again.")
+        }
+        guard c.name == "screenshot" else { return nil }
+        if !Agent.wantsPicture(request + " " + intent), warned.insert("no screenshot asked for").inserted {
+            return ("no screenshot asked for", "The user didn't ask for a screenshot, and it doesn't show you anything. Do what they asked for. Only if they do want one, make the same call again.")
+        }
+        // a quick model takes the paragraph it can see, also when the one that is meant is further down
+        let id = Agent.number(c.args["id"]), on = map?.items.first { Double($0.id) == id }, part = said("part").isEmpty ? (on.map { ["text", "h"].contains($0.role) ? $0.label : "" } ?? "") : said("part")
+        let heading = on?.role == "h" || map?.items.contains { $0.role == "h" && Names.bare($0.label) == Names.bare(part) } == true || Names.bare(away).contains("h \"\(Names.bare(part))\"")
+        if !part.isEmpty, !heading, !away.isEmpty, !callLog.contains("read_page"), let app = map?.app, warned.insert("saw only a part").inserted {
+            let page = Screen.readPage(app, limit: 9000)
+            shown += "\n" + page
+            return ("saw only a part", "The page is longer than the screen. Here is all of it. Which paragraph is about what the user asked for («\(request)»)? Call screenshot again with part = the first words of that one. Only if it is the one you chose, make the same call again.\n\(page)")
+        }
+        return nil
+    }
+    static func aboutFiles(_ said: String) -> Bool {
+        Names.bare(said).range(of: "(^|[^ء-ي])[وف]?(ال|بال|لل|عال|هال|ب|ل)?(ملف|ملفات|مجلد|مجلدات|فولدر)($|[^ء-ي])|\\b(files?|folders?)\\b", options: .regularExpression) != nil
+    }
+    static func wantsPicture(_ said: String) -> Bool {
+        Names.bare(said).range(of: "سكرين|شوت|لقط|صور|شاشة|screen|shot|captur|snap|picture|image", options: .regularExpression) != nil
+    }
+
     /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request. (What a search engine finds has no such order.)
     private func onlyPart() -> String? {
         let inOrder = "sort|ترتيب|رتب|فرز"
@@ -835,7 +876,8 @@ final class Agent {
         func said(_ k: String) -> String { (c.args[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
         let label = said("label").isEmpty ? it?.label ?? "" : said("label"), place = said("near").isEmpty ? it?.place ?? "" : said("near")
         let verbs = ["click": ("click", label), "drag": ("drag", label), "type_text": ("type", said("text")), "press_keys": ("press", said("combo")),
-                     "open_url": ("open", said("url")), "open_app": ("open", said("name")), "quit_app": ("quit", said("name"))]
+                     "open_url": ("open", said("url")), "open_app": ("open", said("name")), "quit_app": ("quit", said("name")),
+                     "screenshot": ("screenshot of", said("part").isEmpty ? it?.label ?? "the window" : said("part")), "make_folder": ("folder", said("name")), "put_files": ("files into", said("folder")), "send_files": ("send by", said("how"))]
         guard let (verb, what) = verbs[c.name], !what.isEmpty else { return nil }
         return Step(verb: verb, what: what, into: verb == "type" ? label : "", place: place, turn: turns)
     }
@@ -898,13 +940,13 @@ final class Agent {
     }
     static func corrects(_ said: String) -> Bool {
         let t = Names.bare(said)
-        return t.range(of: "(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\\b(i meant?|not (that|this)|wrong)\\b", options: .regularExpression) != nil
+        return t.range(of: "(^|[^ء-ي])(قصدي|قصدت|اقصد|كنت اعني|ليس(ت)? (هذا|هذه|هكذا|ذلك|تلك)|خطا|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\\b(i meant?|not (that|this)|wrong)\\b", options: .regularExpression) != nil
     }
 
     /// Whether an answer says that something was done: «ضفتها عالسلة», "Added it".
     static func claims(_ text: String) -> Bool {
         let t = Names.bare(text)
-        let verbs = "تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت"
+        let verbs = "تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت|انشات|اغلقت|اوقفت|ازلت|نشرت|التقطت|قمت"
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
     }
@@ -920,7 +962,7 @@ final class Agent {
     /// Whether an answer or a question says that something can't be found: «مو موجود», "I don't see it".
     static func misses(_ text: String) -> Bool {
         let t = Names.bare(text)
-        return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|" +
+        return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد)|(لم|لا) (اجد|اعثر|ارى|يظهر|تظهر)|لا (يوجد|توجد)|ليس(ت)? (موجودا|موجودة|هنا)|(^|[.?!:،] *)اين (?!تريد|تود|تحب|ترغب|احفظ|اضع|انشئ|انقل))|" +
                        "\\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))", options: .regularExpression) != nil
     }
 
@@ -943,7 +985,7 @@ final class Agent {
     static func wish(_ said: String) -> String? {
         let s = Names.bare(said)
         func has(_ arabic: String, _ english: String) -> Bool { s.range(of: "(^|[^ء-ي])[وف]?(\(arabic))(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(\(english))\\b", options: .regularExpression) != nil }
-        let off = has("طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري", "(turn|switch)\\b.*\\boff|disable|deactivate"), on = has("شغل|شغلي|فعل|فعلي|ضوي", "(turn|switch)\\b.*\\bon|enable|activate")
+        let off = has("طفي|اطفي|اطفئ|عطل|عطلي|وقف|وقفي|اوقف|اوقفي|سكر|سكري|اغلق|اغلقي|(ب|ل)?(ايقاف|تعطيل|اطفاء|اغلاق)", "(turn|switch)\\b.*\\boff|disable|deactivate"), on = has("شغل|شغلي|فعل|فعلي|ضوي|(ب|ل)?(تشغيل|تفعيل)", "(turn|switch)\\b.*\\bon|enable|activate")
         return off == on ? nil : off ? "off" : "on"
     }
 
@@ -994,6 +1036,7 @@ final class Agent {
         guard c.name == "click" else { return nil }
         guard let now = reaction(within: 0.7) else { return newLook() == nil ? ("no effect", "Not finished yet: " + noEffect) : nil }
         if let d = now.tree.dialog, map?.tree.dialog == nil { return ("a dialog opened", "Not finished: a dialog opened, «\(d)». Look at it and go on.") }
+        if lastItem?.role == "menu", lastItem?.marks.contains("open") != true { return ("a menu opened", "Not finished: a menu opened. Look at it and go on.") }       // its entries can come a moment later
         if now.items.contains(where: { $0.role == "mitem" }), map?.items.contains(where: { $0.role == "mitem" }) == false { return ("a menu opened", "Not finished: a menu opened. Look at it and go on.") }
         return nil
     }
@@ -1009,13 +1052,16 @@ final class Agent {
             "click it once more: the second click uses the real mouse."
     }
 
-    /// The screen once the click that was just made shows an effect; nil when it doesn't within that time.
+    /// The screen once the click that was just made shows an effect; nil when it doesn't within that time. Read twice: while
+    /// a dialog is still closing, the screen can look different for a moment and then be the old one again.
     private func reaction(within seconds: TimeInterval) -> ScreenMap? {
         guard let before = atPress else { return map }
         let end = Date().addingTimeInterval(seconds)
         repeat {
             usleep(90_000)
             guard let app = Screen.targetApp() else { return map }
+            if Screen.build(app).gist(whole: before.whole) == before.gist { continue }
+            usleep(60_000)
             let now = Screen.build(app)
             if now.gist(whole: before.whole) != before.gist { return now }
         } while Date() < end
@@ -1031,13 +1077,13 @@ final class Agent {
         let s = text.lowercased()
         if s.contains("?") || s.contains("؟") { return .strong }
         for p in ["شوف إذا", "شوف اذا", "شوف ازا", "شوف إزا", "شوفلي إذا", "شوفلي اذا", "شوف لي إذا", "شوف لي اذا", "تأكد إذا", "تأكد اذا",
-                  "تأكدلي", "اتأكد إذا", "اتأكد اذا", "check if", "check whether", "tell me", "find out", "let me know"] where s.contains(p) {
+                  "تأكدلي", "تأكد من", "تأكد مما", "تحقق", "تحقّق", "اتأكد إذا", "اتأكد اذا", "check if", "check whether", "tell me", "find out", "let me know"] where s.contains(p) {
             return .strong
         }
         let words = s.split(whereSeparator: { $0.isWhitespace || $0.isPunctuation }).map(String.init)
-        let strong: Set<String> = ["هل", "قديش", "قدّيش", "قلي", "قللي", "قوللي", "خبرني"]
+        let strong: Set<String> = ["هل", "قديش", "قدّيش", "قلي", "قللي", "قوللي", "خبرني", "أخبرني", "اخبرني", "أخبريني"]
         if words.contains(where: strong.contains) { return .strong }
-        let weak: Set<String> = ["شو", "شنو", "كم", "مين", "وين", "ليش", "ليه", "فهمني"]
+        let weak: Set<String> = ["شو", "شنو", "كم", "مين", "وين", "ليش", "ليه", "فهمني", "ماذا", "أين", "اين", "متى", "لماذا", "كيف", "أي", "اشرح"]
         if words.contains(where: weak.contains) { return .weak }
         let en: Set<String> = ["is", "are", "was", "were", "does", "did", "what", "what's", "whats", "how", "who", "where", "when", "which", "why"]
         return words.first.map(en.contains) == true ? .weak : .none
@@ -1311,6 +1357,51 @@ final class Agent {
                 .contains(combo.lowercased().replacingOccurrences(of: " ", with: ""))
             return (ok ? ["result": "pressed \(combo)"] : ["error": "unknown key \(combo)"], nav ? .nav : .light)
 
+        case "screenshot": return screenshot(a)
+
+        case "make_folder":
+            let name = a["name"] as? String ?? ""
+            guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
+            if !gate(.light, L("Make the folder “\(short(name))”", "إنشاء المجلد «\(short(name))»"), app: app, at: nil) { return declined() }
+            status(L("Making a folder", "أُنشئ مجلدًا"))
+            let (url, new, why) = Files.make(name, in: a["in"] as? String ?? "")
+            guard let url else { return (["error": why], .none) }
+            filed = "\(new ? "made" : "chose") the folder «\(Files.short(url))»"
+            tell("\(new ? "New folder" : "The folder is already there"): \(Files.short(url))", "\(new ? "أُنشئ المجلد" : "المجلد موجود من قبل"): \(Files.short(url))")
+            return (["result": filed + ". What is saved from now on goes there. The user was told"], .none)
+
+        case "put_files":
+            let copy = a["copy"] as? Bool ?? false, names = Agent.list(a["files"])
+            let since = (a["since"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            if let since, Files.date(since) == nil { return (["error": "since must look like 2026-12-22 18:30"], .none) }
+            if names.isEmpty, since == nil, kept.isEmpty { return (["error": "say which files: their names, or since when"], .none) }
+            let (dir, noDir) = Files.folder(a["folder"] as? String ?? "")
+            guard let dir else { return (["error": noDir], .none) }
+            var (files, why) = names.isEmpty && since == nil ? (kept.filter { FileManager.default.fileExists(atPath: $0.path) }, "") : Files.find(names, in: a["from"] as? String ?? "", since: since.flatMap(Files.date))
+            files.removeAll { $0.resolvingSymlinksInPath().path == dir.resolvingSymlinksInPath().path }
+            guard !files.isEmpty else { return (["error": why.isEmpty ? "these files are gone" : why], .none) }
+            guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
+            let what = files.count == 1 ? "“\(short(files[0].lastPathComponent))”" : L("\(files.count) files", "\(files.count) ملفات")
+            if !gate(copy ? .light : .moderate, L("\(copy ? "Copy" : "Move") \(what) to \(Files.short(dir))", "\(copy ? "نسخ" : "نقل") \(what) إلى \(Files.short(dir))"), app: app, at: nil) { return declined() }
+            status(copy ? L("Copying files", "أنسخ الملفات") : L("Moving files", "أنقل الملفات"))
+            let (now, wrong) = Files.put(files, into: dir, copy: copy)
+            guard !now.isEmpty else { return (["error": wrong], .none) }
+            kept = now
+            let from = Set(files.map { Files.short($0.deletingLastPathComponent()) }).sorted().joined(separator: ", ")
+            filed = "\(copy ? "copied" : "moved") \(now.prefix(5).map { "«\($0.lastPathComponent)»" }.joined(separator: ", "))\(now.count > 5 ? " and \(now.count - 5) more" : "") from «\(from)» to «\(Files.short(dir))»"
+            tell("\(now.count == 1 ? now[0].lastPathComponent : "\(now.count) files") → \(Files.short(dir))", "\(now.count == 1 ? now[0].lastPathComponent : "\(now.count) ملفات") ← \(Files.short(dir))")
+            return (["result": filed + ". The user was told"].merging(wrong.isEmpty ? [:] : ["warning": "not all of them: \(wrong)"]) { a, _ in a }, .none)
+
+        case "send_files":
+            let names = Agent.list(a["files"])
+            let (files, why) = names.isEmpty ? (kept.filter { FileManager.default.fileExists(atPath: $0.path) }, "there is nothing saved a moment ago: say which files") : Files.find(names, in: a["from"] as? String ?? "", since: nil)
+            guard !files.isEmpty else { return (["error": why], .none) }
+            let (sent, wrong) = send(files, a["how"] as? String ?? "airdrop")
+            guard let sent else { return (["error": wrong], .none) }
+            if sent.isEmpty { return declined() }
+            filed = "\(sent): \(files.prefix(5).map { "«\($0.lastPathComponent)»" }.joined(separator: ", "))"
+            return (["result": filed], .none)
+
         case "wait":
             let secs = min(5, max(0.3, (a["seconds"] as? Double) ?? Double(a["seconds"] as? Int ?? 1)))
             status(L("One moment…", "لحظة…"))
@@ -1337,6 +1428,72 @@ final class Agent {
         }
     }
 
+    // MARK: - screenshots and files (work)
+
+    /// Told by the app itself, in the language of the request: so the model needs no turn of its own for it.
+    private func tell(_ en: String, _ ar: String) {
+        let text = (request.isEmpty ? Lang.current == .ar : UIModel.isArabic(request)) ? ar : en
+        toldUser = true
+        DispatchQueue.main.async { self.ui.show(.answer, text) }
+    }
+    private static func list(_ v: Any?) -> [String] {
+        ((v as? [Any])?.map { "\($0)" } ?? (v as? String).map { [$0] } ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    private func screenshot(_ a: [String: Any]) -> ([String: Any], Settle) {
+        guard CGPreflightScreenCaptureAccess() else {
+            CGRequestScreenCaptureAccess()
+            DispatchQueue.main.async { self.ui.show(.error, L("Mousify needs Screen Recording for screenshots. Turn it on, then open Mousify again", "يحتاج Mousify إذن Screen Recording لالتقاط الصور. فعّله ثم افتح Mousify من جديد"), seconds: 20, fix: .screen) }
+            return (["error": "macOS doesn't allow Mousify to take screenshots yet. The user was told how to turn it on: end with done"], .none)
+        }
+        guard let m = map else { return (["error": "no window"], .none) }
+        let words = a["part"] as? String ?? "", id = Agent.number(a["id"]).flatMap { Int(exactly: $0) }, whole = a["whole"] as? String ?? ""
+        let place = a["folder"] as? String ?? "", how = a["send"] as? String ?? ""
+        let (dir, noDir) = Files.folder(place)
+        guard let dir else { return (["error": noDir], .none) }
+        status(L("Taking a screenshot", "ألتقط صورة للشاشة"))
+        let (shot, why): (Capture.Shot?, String)
+        if !words.isEmpty { (shot, why) = Capture.part(words, to: a["to"] as? String ?? "", in: m.app) }
+        else if let id { (shot, why) = m.items.first { $0.id == id }.map { Capture.item($0, of: m) } ?? (nil, "no element \(id) on the current screen") }
+        else { (shot, why) = whole == "screen" ? Capture.screen(m.app) : Capture.window(m.app) }
+        guard let shot, let png = Capture.png(shot.image) else { return (["error": why], .none) }
+        let name = Files.clean(a["name"] as? String ?? ""), (url, wrong) = Files.save(png, name.isEmpty ? Capture.name() : name, in: dir)
+        guard let url else { return (["error": wrong], .none) }
+        kept = [url]
+        if !place.isEmpty { Files.topic = dir }
+        Log.d("  📸 \(shot.about): \(shot.image.width)x\(shot.image.height) px, \(png.count / 1024) KB\(shot.cut ? ", cut off" : "")")
+        filed = "saved \(shot.about) as «\(url.lastPathComponent)» in «\(Files.short(dir))»"
+        let end = shot.cut ? (" (the end is missing: it didn't fit)", " (ينقصها جزء لم تتّسع له النافذة)") : ("", "")
+        tell("Screenshot saved in \(Files.short(dir))\(end.0)", "حُفظت اللقطة في \(Files.short(dir))\(end.1)")
+        var r: [String: Any] = ["result": filed + ". The user was told"]
+        if shot.cut { r["warning"] = "a part of it is missing, because it can't be shown completely" }
+        if !how.isEmpty {
+            let (sent, wrong) = send([url], how)
+            if let sent, !sent.isEmpty { filed += ", \(sent)"; r["result"] = filed } else { r["warning"] = sent == nil ? wrong : "it is saved, but the user didn't want it sent" }
+        }
+        return (r, .none)
+    }
+
+    /// nil: it didn't work, with the reason. Empty: the user said no.
+    private func send(_ files: [URL], _ how: String) -> (String?, String) {
+        if how == "copy" {
+            Files.copy(files)
+            tell("Copied. Paste it wherever you like", "نُسخت. الصقها حيث تريد")
+            return ("copied to the clipboard; paste with cmd+v", "")
+        }
+        guard let app = map?.app ?? Screen.targetApp() else { return (nil, "no app") }
+        let what = files.count == 1 ? "“\(short(files[0].lastPathComponent))”" : L("\(files.count) files", "\(files.count) ملفات")
+        if !gate(.light, L("Open AirDrop with \(what)", "فتح AirDrop مع \(what)"), app: app, at: nil) { return ("", "") }
+        status(L("Opening AirDrop", "أفتح AirDrop"))
+        let arabic = UIModel.isArabic(request)
+        let ok = AirDrop.send(files) { [weak self] arrived, why in
+            DispatchQueue.main.async { self?.ui.show(arrived ? .info : .error, arrived ? (arabic ? "أُرسلت عبر AirDrop" : "Sent with AirDrop") : (arabic ? "لم يتم الإرسال: " : "Not sent: ") + why, seconds: 5) }
+        }
+        guard ok else { return (nil, "AirDrop is not available now: Wi-Fi and Bluetooth must be on") }
+        tell("Pick who gets it in the AirDrop window", "اختر المستلم من نافذة AirDrop")
+        return ("opened AirDrop with it. The user picks the receiver there, you can't", "")
+    }
+
     /// One action in plain words, for the working memory.
     private func describe(_ c: LiveSession.Call) -> String? {
         let a = c.args
@@ -1356,6 +1513,7 @@ final class Agent {
         case "press_keys": return "keys \(a["combo"] ?? "")"
         case "open_app": return "switched to \(a["name"] ?? "")"
         case "quit_app": return "quit \(a["name"] ?? "")"
+        case "screenshot", "make_folder", "put_files", "send_files": return filed
         case "scroll": return "scrolled \(a["direction"] ?? "")"
         case "scroll_to": return "showed \(q("text"))"
         case "read_page": return "read the page"

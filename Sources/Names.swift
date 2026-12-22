@@ -13,11 +13,12 @@ enum Names {
     /// Words that name nothing, though some sound like a name: «هاد» and "Haddad".
     private static let small: Set<String> = Set("""
         من عن كل بس هاد هادا هدا هاي هون هنيك هلق هلأ مين شو كم قديش كيف وين ليش مع عند عندي بدي بدك بدنا بدون تبع تبعي تبعو لسا لسه كمان كان يلي اللي انو إنو إلي إلو الي الو منو منها فيه فيها عليه عليها لهون غير بعد قبل اي ايه أيوه ايوه نعم لا تمام \
+        هذا هذه هذان هؤلاء ذلك تلك الذي التي الذين ماذا هل اين أين متى لماذا الى إلى على في قد ثم او أو ان أن إن هو هي هنا هناك اريد أريد لي \
         the this that these those with from for and not all one two his her its our your please what which who when where how is are was in on of to it me my
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     /// Words that single one out without naming it: «آخر طلب لسامر».
     private static let picks: Set<String> = Set("""
-        آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة \
+        آخر اخر أول اول أولى اولى تاني التاني التانية تالت التالت الثاني الثانية الثالث الثالثة الأول الاول الأولى الاولى الأخير الاخير الأخيرة الاخيرة السابق السابقة التالي التالية أحدث احدث أقدم اقدم أرخص ارخص أغلى اغلى أكبر اكبر أصغر اصغر الجديد الجديدة القديم القديمة \
         last first second third latest newest oldest recent cheapest biggest largest smallest next previous top
         """.split(whereSeparator: \.isWhitespace).map(String.init))
     /// What buttons do. Of «تغيير الموعد» and «إلغاء الموعد» the model took one for its verb, not because it overlooked the other.
@@ -116,4 +117,29 @@ enum Names {
         guard told.count == 1, let word = told.first, let last = all.last else { return false }
         return UIModel.isArabic(word) ? !word.hasPrefix("ال") && ["ها", "ه", "و", "هن", "هم"].contains { word.hasSuffix($0) } : ["it", "this", "that", "them"].contains(last)
     }
+}
+
+/// Which Arabic the user speaks: the standard language or the Syrian dialect. The answer comes in the same one, and a quick model
+/// doesn't notice the difference by itself.
+enum Speech {
+    static let standard = "simple Modern Standard Arabic", dialect = "Syrian Arabic"
+    private static let formal: Set<String> = words("""
+        هذا هذه ذلك تلك هؤلاء الذي التي الذين ماذا اين متى لماذا هل اريد اود ارغب نريد يمكنك يمكن ارجو رجاء سوف ليس ليست لدي لديك لدينا الان ايضا جميع حيث قم قومي اخبرني اغلق اوقف ابحث انشئ التقط ارسل اعرض اظهر \
+        اضف احذف انقل احفظ انتقل حدد لم لن قد ما هي هو كذلك الى اعطني اقرا
+        """)
+    private static let spoken: Set<String> = words("""
+        شو هاد هادا هاي هي هدول هداك هون هنيك هلق هلا بدي بدك بدنا يلي اللي وين ليش قديش مين كيفك مو مش مانو عم رح لح كمان بس هيك منيح لسا لسه ضيف ضيفها حط حطها سكر سكرها طفي ورجيني وريني فرجيني شوف شوفلي دورلي \
+        ابعت ابعتلي ابعتها خد خدلي صورلي اعملي اعمللي قلي خبرني جيب جيبلي هات شيل شيلها نزل طلع فوت تبع تبعي ازا اذا انو عندي معي نقيلي اختارلي زبط يلا عالسلة عال تاني تانية تالت
+        """)
+    /// In both: they tell nothing.
+    private static let either: Set<String> = ["ما", "هي", "هو", "اذا", "الى", "قد", "عندي", "بس", "نزل"]
+    private static func words(_ s: String) -> Set<String> { Set(Names.bare(s).split(whereSeparator: { !$0.isLetter }).map(String.init)) }
+
+    /// More of the one than of the other. In doubt it is the dialect.
+    static func isStandard(_ said: String) -> Bool {
+        guard UIModel.isArabic(said) else { return false }
+        let all = words(said).subtracting(either)
+        return all.intersection(formal).count > all.intersection(spoken).count
+    }
+    static func tongue(_ said: String) -> String? { UIModel.isArabic(said) ? isStandard(said) ? standard : dialect : nil }
 }

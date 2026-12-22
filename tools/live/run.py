@@ -15,16 +15,18 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import wave
 from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import serve                                    # noqa: E402
-from scenarios import SCENARIOS                 # noqa: E402
-from script import Script                       # noqa: E402
+from scenarios import COLOURS, SCENARIOS        # noqa: E402
+from script import Script, pixels               # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PORT = 8765
@@ -100,6 +102,17 @@ def said_in(record):
     return re.sub(r"^you (answered|asked): ", "", record.get("result", ""))
 
 
+def painted(png):
+    """Which paragraphs of site/article.html are on a screenshot, from top to bottom, by their colours; "cut" when it begins or ends inside one."""
+    rows, seen = pixels(png), []
+    for row in rows:
+        near = [k for k, c in COLOURS.items() if sum(max(abs(a - b) for a, b in zip(p, c)) < 24 for p in row[::8]) > len(row) / 8 * 0.3]
+        seen.append(near[0] if near else "")
+    keys = [k for i, k in enumerate(seen) if k and (i == 0 or seen[i - 1] != k)]
+    keys = [k for i, k in enumerate(keys) if i == 0 or keys[i - 1] != k]           # a line of text can hide the colour for a moment
+    return keys + (["cut"] if seen and (seen[0] or seen[-1]) else [])
+
+
 class Runner:
     def __init__(self, opt):
         self.opt = opt
@@ -149,6 +162,34 @@ class Runner:
                 return True
         return False
 
+    # ---- the disk
+
+    def lay(self, s):
+        """An empty home folder with the scenario's files in it."""
+        self.home = os.path.join(self.out, "home")
+        shutil.rmtree(self.home, ignore_errors=True)
+        for d in ("Desktop", "Documents", "Downloads"):
+            os.makedirs(os.path.join(self.home, d))
+        for f in s.disk:
+            os.makedirs(os.path.dirname(os.path.join(self.home, f)), exist_ok=True)
+            with open(os.path.join(self.home, f), "w") as out:
+                out.write("old")
+
+    def disk(self, s):
+        """What is there now: every file and folder, the parts of the page on each new picture, and what went to AirDrop."""
+        paths = sorted((os.path.join(d, f) for d, _, fs in os.walk(self.home) for f in fs), key=os.path.getmtime)
+        names, shots, size = [unicodedata.normalize("NFC", os.path.relpath(p, self.home)) for p in paths], [], None
+        for p, name in zip(paths, names):
+            if name.endswith(".png") and name not in s.disk and os.path.getsize(p) > 10:
+                with open(p, "rb") as f:
+                    png = f.read()
+                size = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+                if "disk.shots" in s.want:
+                    shots.append(painted(png))
+        sent = os.path.join(self.home, "airdrop.txt")
+        dirs = [unicodedata.normalize("NFC", os.path.relpath(os.path.join(d, x), self.home)) for d, xs, _ in os.walk(self.home) for x in xs]
+        return {"files": names, "dirs": dirs, "shots": shots, "size": size, "sent": open(sent, encoding="utf-8").read() if os.path.exists(sent) else ""}
+
     # ---- one scenario
 
     def speech(self, words):
@@ -184,9 +225,16 @@ class Runner:
         t0 = time.time()
         if not self.open(s):
             return {"id": s.id, "ok": False, "wrong": ["the test page did not open"], "steps": 0, "secs": 0, "log": ""}
+        self.lay(s)
+        if s.note:
+            note = os.path.join(self.out, "note.txt")
+            with open(note, "w", encoding="utf-8") as f:
+                f.write(s.note)
+            subprocess.run(["open", "-a", "TextEdit", note], check=True)
+            time.sleep(3)
         time.sleep(0.4)
         before = os.path.getsize(self.tasks) if os.path.exists(self.tasks) else 0
-        env = {**self.env, "MOUSIFY_AUTO_APPROVE": "no" if s.approve is False else "yes", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
+        env = {**self.env, "MOUSIFY_HOME": self.home, "MOUSIFY_AUTO_APPROVE": "no" if s.approve is False else "yes", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
         try:
             p = subprocess.run([opt.bin, *(["--audio", self.speech(s.say[0])] if opt.spoken else ["--text", " || ".join(s.say)]), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -198,11 +246,13 @@ class Runner:
             with open(self.tasks, encoding="utf-8") as f:
                 f.seek(before)
                 records = [json.loads(line) for line in f if line.strip()]
-        wrong = []
+        wrong, disk = [], self.disk(s) if s.group == "file" else {}
+        if s.note:
+            subprocess.run(["osascript", "-e", 'quit app "TextEdit"'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def settled():                                  # the page's last report may still be on its way
             nonlocal wrong
-            wrong = judge(s, records, lab.snapshot()["state"], script)
+            wrong = judge(s, records, {**lab.snapshot()["state"], "disk": disk}, script)
             if s.app:
                 front = subprocess.run("lsappinfo info -only name $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout
                 if (s.app.strip("!") in front) == s.app.startswith("!"):
@@ -218,7 +268,7 @@ class Runner:
                 "steps": sum(r.get("steps", 0) for r in records), "secs": round(sum(r.get("secs", 0) for r in records), 1),
                 "tokens": sum(r.get("tokens_in", 0) for r in records), "tokens_out": sum(r.get("tokens_out", 0) for r in records),
                 "calls": [r.get("calls") for r in records], "guards": [g for r in records for g in r.get("guards", [])],
-                "wall": round(time.time() - t0, 1), "state": state["state"], "did": state["log"][-12:], "log": log, "screen": script.screen if script else ""}
+                "wall": round(time.time() - t0, 1), "state": {**state["state"], **({"disk": disk} if disk else {})}, "did": state["log"][-12:], "log": log, "screen": script.screen if script else ""}
 
     def run(self, scenarios):
         serve.start(PORT)

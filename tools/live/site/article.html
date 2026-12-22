@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Moving to Berlin · Nour Magazine</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>p[data-k], li[data-k] { padding: 10px 14px; } footer { padding: 30px; background: #ddd; } #art { max-width: 760px; }</style>
+<body><header class="top"><strong>Nour Magazine</strong><nav aria-label="Main"><a href="#prices">Prices</a><a href="#papers">Papers</a><a href="#story">A long story</a></nav></header><main id="art">
+<h1>Moving to Berlin</h1><p data-k="intro">What a flat costs, which papers you need, and how one family did it. Every number here is from this autumn.</p>
+<h2 id="prices">Prices</h2><p data-k="rent">A flat with two rooms costs about 1,150 euros a month. Close to the centre it is <b>a third more</b>, and in the outer districts a little less.</p>
+<p data-k="deposit">The deposit is three months of rent. You may pay it <a href="#papers">in three parts</a>, and the owner has to keep it in an account of its own.</p>
+<h2 id="papers">Papers</h2><p data-k="papers">Bring your passport, your contract and a letter from your landlord. The office gives you a date within two weeks.</p>
+<h3>For students</h3><p data-k="students">Students also need a letter from their university. It is free, and most of them send it the same day.</p>
+<h2 id="story">A long story</h2><div id="long"></div>
+<h2 lang="ar" dir="rtl">نصائح قبل السفر</h2><p data-k="tips" lang="ar" dir="rtl">احجز سكنًا مؤقتًا للشهر الأول، ولا تدفع أي مبلغ قبل أن ترى الشقة. اسأل الجيران عن الحي وعن المواصلات.</p>
+<p data-k="bank" lang="ar" dir="rtl">افتح حسابًا في البنك في الأسبوع الأول، لأن أغلب أصحاب البيوت لا يقبلون الدفع نقدًا.</p></main>
+<footer><p>Nour Magazine, Berlin. All rights reserved.</p></footer>
+<script>
+// every paragraph has a colour of its own (scenarios.py: COLOURS), so a test can tell from the picture which of them are on it
+const C = { intro: '#ffc800', rent: '#50c8ff', deposit: '#50e678', papers: '#ff8cc8', students: '#b48cff', odd: '#ff9650', even: '#a0dcdc', end: '#c8dc28', tips: '#ff6464', bank: '#78a0ff' };
+$('#long').append(...Array.from({ length: 16 }, (_, i) => el('p', { 'data-k': i === 15 ? 'end' : i % 2 ? 'even' : 'odd' }, i === 15 ? 'In the end they stayed, and today the oldest daughter studies ten minutes from the first flat.'
+  : `Chapter ${i + 1}. In month ${i + 1} the family saw ${i + 3} flats, wrote ${2 * i + 5} letters and waited for an answer. Some owners never wrote back, others asked for more papers, and one of them invited everybody for tea. Nobody gave up, and every evening they made a new list for the next day.`)));
+document.querySelectorAll('[data-k]').forEach(p => p.style.background = C[p.dataset.k]);
+Lab.boot(() => {});
+</script></body></html>

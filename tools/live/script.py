@@ -20,7 +20,7 @@ class Lost(Exception):
 
 
 def pixels(jpeg):
-    """A picture as rows of (r, g, b), without an imaging library: macOS turns it into a plain bitmap first."""
+    """A picture (JPEG or PNG) as rows of (r, g, b), without an imaging library: macOS turns it into a plain bitmap first."""
     with tempfile.TemporaryDirectory() as d:
         a, b = os.path.join(d, "a.jpg"), os.path.join(d, "b.bmp")
         with open(a, "wb") as f:
@@ -63,6 +63,7 @@ class Script:
         self.tools = {f["name"]: f for g in body.get("tools", []) for f in g.get("functionDeclarations", [])}
         self.live = "generationConfig" not in body              # LiveSession, as serve.py hands it on
         number, given = self.read(body["contents"])
+        self.given = given
         fresh = number not in self.players
         if fresh:
             self.players[number] = self.play(self.s.solve[min(number, len(self.s.solve) - 1)])
@@ -309,6 +310,12 @@ class Script:
     def do_answer(self, st): yield "answer", {"text": st["text"]}               # refused or not: `says` tells
     def do_ask(self, st): yield "ask", {"text": st["text"]}                     # refused or not: how it ends tells
     def do_done(self, st): yield "done", {}
+
+    def do_told(self, st):
+        if st["text"] not in json.dumps(self.given, ensure_ascii=False):
+            raise Lost(f"Mousify didn't say {st['text']}: {self.given.get('task')}")
+        return
+        yield
 
     def do_go(self, st):
         if "open_url" in self.tools:
