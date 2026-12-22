@@ -784,7 +784,7 @@ class Agent {
   }
   /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it.
   onlyPart(t) {
-    const more = most(t.request) && t.shown.match(GOES_ON); if (!more || t.warned.part || t.trail.some(x => /^(click|type_text|open_url) .*(sort|ترتيب|رتب|فرز|next|more|التالي|المزيد)/i.test(x))) return null; t.warned.part = true;
+    const more = most(t.request) && !/:\/\/(www\.)?(google|bing|duckduckgo|ecosia)\./.test(this.world.map.url || '') && t.shown.match(GOES_ON); if (!more || t.warned.part || t.trail.some(x => /^(click|type_text|open_url) .*(sort|ترتيب|رتب|فرز|next|more|التالي|المزيد)/i.test(x))) return null; t.warned.part = true;
     return `The list goes on behind «${more[0].replace(/^[\s"]+|[\s"]+$/g, '')}», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first (a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again.`;
   }
   /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too.

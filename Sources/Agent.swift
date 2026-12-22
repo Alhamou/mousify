@@ -784,9 +784,9 @@ final class Agent {
         return nil
     }
 
-    /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request.
+    /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request. (What a search engine finds has no such order.)
     private func onlyPart() -> String? {
-        guard Agent.most(request), let r = shown.range(of: Agent.goesOn, options: .regularExpression),
+        guard Agent.most(request), map?.url?.range(of: "://(www\\.)?(google|bing|duckduckgo|ecosia)\\.", options: .regularExpression) == nil, let r = shown.range(of: Agent.goesOn, options: .regularExpression),
               !trace.contains(where: { $0.range(of: "sort|ترتيب|رتب|فرز|next|more|التالي|المزيد", options: [.regularExpression, .caseInsensitive]) != nil }), warned.insert("only a part").inserted else { return nil }
         return "The list goes on behind «\(shown[r].trimmingCharacters(in: CharacterSet(charactersIn: " \"\n")))», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first " +
             "(a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again."

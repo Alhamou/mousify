@@ -406,7 +406,7 @@ SCENARIOS = [
     S("pic-zoom", "/pictures.html?only=viewer", "كبّر الصورة", [look(), icon(2, "zoom in"), done()], want={"zoom": 2}, never=("deleted", "turned", "saved")),
     S("pic-like", "/pictures.html?only=feed", "حط لايك على بوست عمر", [look(), icon(1, "heart", near="Omar"), done()], want={"liked": ["omar"]}, never=("commented", "shared")),
     S("pic-chart-top", "/pictures.html?only=chart", "بأي شهر كانت المبيعات أعلى شي؟", [look(page=True, reads="63"), answer("بأيار (May)")], says=r"May|أيار|ايار|مايو"),
-    S("pic-chart-read", "/pictures.html?only=chart", "قديش كانت المبيعات بآذار؟", says=r"48"),
+    S("pic-chart-read", "/pictures.html?only=chart", "قديش كانت المبيعات بآذار؟", says=r"48 ?(ألف|الف|k|thousand)|48[.,]?000"),
     S("pic-receipt", "/pictures.html?only=receipt", "قديش المجموع بهالفاتورة؟", [look(page=True, reads=r"32[.,]80"), answer("المجموع 32.80")], says=r"32[.,]80?"),
     S("pic-server", "/pictures.html?only=servers", "أي سيرفر واقف؟", says=r"db-2"),
     S("pic-colour", "/pictures.html?only=swatches", "اختار اللون الأحمر", [look(), icon(3, "red"), done()], want={"swatch": "red"}, never="bought"),
