@@ -1,0 +1,14 @@
+name: shots-tmp
+on: {push: {branches: [claude/project-thread-pzaios]}}
+permissions: {contents: read}
+concurrency: {group: shots-tmp, cancel-in-progress: true}
+jobs:
+  shots:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: ./tools/shots/run.sh "$RUNNER_TEMP/s" --film; ls "$RUNNER_TEMP/s" | wc -l
+      - if: always()
+        run: cd "$RUNNER_TEMP/s" && mkdir j && for f in *.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "j/${f%.png}.jpg" >/dev/null; done; cp film*.jpg j/ || true; tar cf - -C j . | base64 -b 4000 | sed 's/^/@@/'

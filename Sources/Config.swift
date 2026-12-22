@@ -1,7 +1,8 @@
 import Foundation
+import Security
 
-/// Everything tunable lives here. No settings files, no database: the API key comes from the
-/// environment or the user's shell profile, the safety mode from UserDefaults.
+/// Everything tunable lives here. No settings files, no database: the API key comes from the environment, the Keychain
+/// (where the settings window puts it) or the user's shell profile, the switches from UserDefaults.
 enum Config {
     /// Environment, with the old SAWT_* names still accepted for MOUSIFY_*.
     static let env: [String: String] = {
@@ -51,6 +52,7 @@ enum Config {
 
     static func apiKey(name: String = "GEMINI_API_KEY") -> String? {
         if let k = env[name], !k.isEmpty { return k }
+        if let k = Keychain.get(name) { return k }
         // A Finder-launched app doesn't see shell exports, so read them from the profile files.
         for f in [".zprofile", ".zshrc", ".zshenv", ".bash_profile", ".profile"] {
             guard let s = try? String(contentsOfFile: NSHomeDirectory() + "/" + f, encoding: .utf8) else { continue }
@@ -64,6 +66,32 @@ enum Config {
             }
         }
         return nil
+    }
+}
+
+/// API keys typed into the settings window. Read once: every engine asks for its key at each connection.
+enum Keychain {
+    private static let lock = NSLock()
+    private static var cache: [String: String?] = [:]
+    private static func query(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "io.github.alhamou.mousify", kSecAttrAccount as String: name]
+    }
+    static func get(_ name: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        if let c = cache[name] { return c }
+        var out: CFTypeRef?
+        let q = query(name).merging([kSecReturnData as String: true]) { $1 }
+        let value = SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? (out as? Data).flatMap { String(data: $0, encoding: .utf8) } : nil
+        cache[name] = .some(value)
+        return value
+    }
+    /// nil or nothing removes the key. Says whether it worked.
+    @discardableResult static func set(_ name: String, _ value: String?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        cache[name] = nil
+        let gone = SecItemDelete(query(name) as CFDictionary)
+        guard let value, !value.isEmpty else { return gone == errSecSuccess || gone == errSecItemNotFound }
+        return SecItemAdd(query(name).merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 }
 
