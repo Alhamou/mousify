@@ -35,7 +35,9 @@ final class Agent {
     private var map: ScreenMap?
     private var lastItem: Item?                // work queue: the item of the last click or typing
     private var pressedInVain: AXUIElement?    // work queue: pressed a moment ago, and nothing on screen changed
-    private var atPress: (gist: Int, whole: Bool)?   // work queue: what was there when the last click happened
+    private var atPress: (gist: Int, whole: Bool, called: String)?   // work queue: what was there when the last click happened, and what the model called the item
+    private var seen: Look.Picture?            // work queue: the picture the model looked at last
+    private var before: Look.Picture?          // work queue: what the last click was made on, just before it (never sent)
     private var lastSentHash: Int?
     private var taskActive = false
     private var steps = 0
@@ -98,6 +100,7 @@ final class Agent {
         ui.onMic = { [weak self] in self?.toggleListening() }
         ui.onStop = { [weak self] in self?.stopTask() }
         ui.onEngine = { [weak self] e in self?.setEngine(e) }
+        ui.onPictures = { [weak self] on in self?.setPictures(on) }
         ui.onSubmitText = { [weak self] t in self?.submitText(t) }
         ui.onTypingChanged = { [weak self] on in self?.panel.focusForTyping(on) }
         ui.device = ""
@@ -196,6 +199,18 @@ final class Agent {
         Log.d("engine → \(e.rawValue) (\(e.model))")
         if taskActiveOnMain { stopTask() } else { closeSession(); if listening { ensureSession() } }
         ui.show(.info, L("Engine: ", "المحرك: ") + e.title, seconds: 2)
+    }
+
+    /// Let the model ask for a picture (Look), or not. A running task goes on as it is: the next one gets a new session anyway.
+    func setPictures(_ on: Bool) {
+        Look.wanted = on; ui.pictures = on
+        if !taskActiveOnMain { closeSession(); if listening { ensureSession() } }
+        if on, !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess()
+            ui.show(.info, L("Turn Mousify on under System Settings → Privacy & Security → Screen Recording, then open it again", "فعّل Mousify من System Settings ← Privacy & Security ← Screen Recording، وبعدين افتحه من جديد"), seconds: 15)
+        } else {
+            ui.show(.info, on ? L("Pictures: when needed", "الصور: وقت الحاجة") : L("Pictures: off", "الصور: مطفية"), seconds: 2)
+        }
     }
     private var taskActiveOnMain: Bool { ui.phase == .working || ui.phase == .approval }
 
@@ -370,7 +385,7 @@ final class Agent {
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
-        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil
+        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -524,7 +539,7 @@ final class Agent {
                 skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then call again."
                 continue
             }
-            lastItem = nil; atPress = nil
+            lastItem = nil; atPress = nil; before = nil
             let (firstResult, s) = perform(c)
             var result = firstResult
             settle = max(settle, s)
@@ -566,30 +581,39 @@ final class Agent {
             var last = responses.removeLast()
             var r = last["response"] as? [String: Any] ?? [:]
             pressedInVain = nil
+            let still = atPress.map { p in m?.gist(whole: p.whole) == p.gist } ?? (m?.hash == lastSentHash)      // nothing in the text says that it had an effect
+            let look = still ? newLook() : nil, icon = lastItem?.label == "icon" ? lastItem : nil
+            var name = seen?.isSheet == true ? atPress?.called ?? "" : ""                                       // what the model saw in that icon
+            if let look {
+                last["picture"] = look.jpeg; seen = look; r["look"] = "it looks different now: see the picture"
+                Log.d("  👁 it looks different now (\(look.jpeg.count / 1024) KB)")
+            }
             if let m, m.hash != lastSentHash {
                 r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0
-                if let p = atPress, m.gist(whole: p.whole) == p.gist {      // it was scrolled to, or the browser changed something of its own
+                if still, look == nil, lastItem != nil {      // it was scrolled to, or the browser changed something of its own
                     pressedInVain = lastItem?.el
-                    r["warning"] = "the click itself changed nothing. If it should have, click it once more: the second click uses the real mouse."
+                    r["warning"] = "the click itself: " + noEffect("click it once more: the second click uses the real mouse.")
                 }
                 if let old, let what = m.changes(since: old) {
                     r["changed"] = what; Log.d("  📐 \(what)")
-                    // the unnamed icon just pressed did that: remember it, so it shows as icon:zoom-in / icon:zoom-out next time
-                    if let it = lastItem, it.label == "icon", let zoom = what.range(of: "zoomed (in|out)", options: .regularExpression) {
-                        Screen.learn(m.app, at: it.center, name: what[zoom].hasSuffix("in") ? "zoom-in" : "zoom-out")
-                    }
+                    if let zoom = what.range(of: "zoomed (in|out)", options: .regularExpression) { name = what[zoom].hasSuffix("in") ? "zoom-in" : "zoom-out" }
                 }
             } else {
-                r["screen"] = "unchanged"; unchangedRun += 1
-                pressedInVain = lastItem?.el
+                r["screen"] = "unchanged"
+                unchangedRun = look == nil ? unchangedRun + 1 : 0
+                if look == nil { pressedInVain = lastItem?.el }
                 if unchangedRun >= 2 {
                     r["warning"] = "\(unchangedRun) actions in a row had no visible effect. Don't repeat them and don't wander " +
                         "(back, reload, side menus): answer with what you found so far, or ask the user."
                     guards.append("no-effect warning")
-                } else if lastItem != nil {
-                    r["warning"] = "nothing changed on screen. If it should have, click it once more: the second click uses the real mouse."
+                } else if look == nil, lastItem != nil {
+                    r["warning"] = noEffect("click it once more: the second click uses the real mouse.")
+                } else if look == nil, before != nil {
+                    r["warning"] = "nothing changed, on the picture neither: there is nothing to click at that place. Look again."
                 }
             }
+            // an icon without a name did something: from now on it shows with one (icon:zoom-in), and needs no picture
+            if let icon, let old, look != nil || !still, !name.isEmpty, !name.hasPrefix("icon") { Screen.learn(icon, in: old, name: name) }
             Log.d("  screen after: \(m.map { r["screen"] as? String != "unchanged" ? "changed, \($0.items.count) items, \($0.text.count / 4) tok, \($0.buildMs) ms" : "unchanged" } ?? "none")")
             last["response"] = r
             responses.append(last)
@@ -659,10 +683,21 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
-        if c.name == "click", !reacts(within: 0.7) {
-            return ("no effect", "Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.")
+        if c.name == "click", !reacts(within: 0.7), newLook() == nil {
+            return ("no effect", "Not finished: " + noEffect("check whether it worked before you end the request."))
         }
         return nil
+    }
+
+    /// What was clicked, when it looks different now: a like, a mute or a chosen seat often shows nowhere in the text.
+    private func newLook() -> Look.Picture? {
+        before.flatMap { b in Screen.targetApp().flatMap { Look.again(b, $0) }.flatMap { $0.looksLike(b) ? nil : $0 } }
+    }
+    /// What a click without an effect may mean, and what to do `then`. Clicking a like twice takes it back.
+    private func noEffect(_ then: String) -> String {
+        before != nil ? "nothing changed on screen, and it looks the same as before. If it should have changed, " + then
+            : "nothing changed in the text of the screen. A button that only switches something on or off (like, star, mute) often shows that in its look alone: "
+                + "then it worked, so don't click it again. Otherwise, " + then
     }
 
     /// Whether the click that was just made shows an effect, within a moment.
@@ -698,8 +733,9 @@ final class Agent {
         return words.first.map(en.contains) == true ? .weak : .none
     }
 
+    /// `picture` travels beside the response, not in it: each engine sends pictures its own way.
     private func response(_ c: LiveSession.Call, _ r: [String: Any]) -> [String: Any] {
-        ["id": c.id, "name": c.name, "response": r]
+        ["id": c.id, "name": c.name, "response": r.filter { $0.key != "picture" }].merging(r["picture"].map { ["picture": $0] } ?? [:]) { a, _ in a }
     }
 
     enum Settle: Int, Comparable { case none, light, nav, app
@@ -766,6 +802,15 @@ final class Agent {
             }
             return (["page": t], .none)
 
+        case "look":
+            guard let m = map else { return (["error": "no window"], .none) }
+            status(L("Taking a look", "عم اتطلّع"))
+            let (picture, why) = Look.take(Agent.number(a["id"]).flatMap { Int(exactly: $0) }, page: a["page"] as? Bool ?? false, of: m)
+            guard let picture else { return (["error": why], .none) }
+            seen = picture
+            Log.d("  👁 \(picture.about): \(picture.jpeg.count / 1024) KB")
+            return (["result": picture.about, "picture": picture.jpeg].merging(picture.words.isEmpty ? [:] : ["words": picture.words]) { a, _ in a }, .none)
+
         case "open_url":
             guard let url = Browser.address(a["url"] as? String ?? "") else {
                 return (["error": "not a web address. To search the web open https://www.google.com/search?q=words"], .none)
@@ -792,9 +837,24 @@ final class Agent {
 
         case "click":
             guard let m = map else { return (["error": "no window"], .none) }
+            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
+            if let x = Agent.number(a["x"]), let y = Agent.number(a["y"]) {        // a place on the picture: a seat, a pin on a map
+                let on = Agent.number(a["id"]).flatMap { i in m.items.first { Double($0.id) == i } }
+                guard let p = Look.point(x, y, on: seen, or: on, page: m.tree.page?.el) else {
+                    return (["error": "x and y are a place on the picture you looked at last, and that one shows none: call look with an id or page=true first"], .none)
+                }
+                let what = short("\(a["label"] ?? "")")
+                if !gate(Safety.risk(of: what), L("Click “\(what)”", "بدي اكبس «\(what)»"), app: m.app, at: p) { return declined() }
+                status(L("Clicking “\(what)”", "عم اكبس «\(what)»"))
+                point(at: p)
+                Actions.activate(m.app)
+                atPress = (m.gist(whole: false), false, what)
+                before = seen.flatMap { Look.again($0, m.app) } ?? on.flatMap { Look.around($0, "", m.app).0 }
+                through { Actions.mouseClick(at: p, double: double, right: right) }
+                return (["result": "clicked at \(Int(x)),\(Int(y))"], double ? .nav : .light)
+            }
             let (found, why) = resolve(a, in: m)
             guard let found else { return (["error": why], .none) }
-            let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
             let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))
             let dialog = m.tree.dialogText(around: found)
             let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
@@ -806,7 +866,8 @@ final class Agent {
             point(at: it.center)
             Actions.activate(m.app)
             let now = it.rect == found.rect ? m : Screen.build(m.app)                      // scrolling to it is not an effect yet
-            atPress = (now.gist(whole: !m.tree.isInPage(it)), !m.tree.isInPage(it))
+            atPress = (now.gist(whole: !m.tree.isInPage(it)), !m.tree.isInPage(it), "\(a["label"] ?? "")")
+            if Look.on, ["btn", "img"].contains(it.role) { before = Look.around(it, "", m.app).0 }
             // pressed a moment ago and nothing happened: some controls only react to a real mouse
             let again = pressedInVain.map { CFEqual($0, it.el) } ?? false
             var how = through { Actions.click(it, double: double, right: right, real: again) }
@@ -907,7 +968,7 @@ final class Agent {
     private func describe(_ c: LiveSession.Call) -> String? {
         let a = c.args
         func q(_ k: String) -> String { "«\(String(describing: a[k] ?? "").prefix(70))»" }
-        func target() -> String { lastItem.map { "«\($0.label.prefix(60))»" + ($0.place.isEmpty ? "" : " of «\($0.place)»") } ?? q("label") }
+        func target() -> String { lastItem.map { ($0.label == "icon" ? q("label") : "«\($0.label.prefix(60))»") + ($0.place.isEmpty ? "" : " of «\($0.place)»") } ?? q("label") }
         switch c.name {
         case "click":
             let how = (a["double"] as? Bool == true) ? "opened" : (a["right"] as? Bool == true) ? "right-clicked" : "clicked"
@@ -925,6 +986,7 @@ final class Agent {
         case "scroll": return "scrolled \(a["direction"] ?? "")"
         case "scroll_to": return "showed \(q("text"))"
         case "read_page": return "read the page"
+        case "look": return "looked at a picture"
         default: return nil
         }
     }
@@ -999,12 +1061,12 @@ final class Agent {
     /// also where the page is scrolled away. nil comes with the reason, in words the model can act on.
     private func resolve(_ a: [String: Any], in m: ScreenMap) -> (Item?, String) {
         func low(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        let id = (a["id"] as? Int) ?? (a["id"] as? Double).map(Int.init) ?? (a["id"] as? String).flatMap { Int($0) }
+        let id = Agent.number(a["id"]).flatMap { Int(exactly: $0) }
         let byId = id.flatMap { i in m.items.first { $0.id == i } }
         let want = a["label"].map { low("\($0)") } ?? "", near = a["near"] as? String
         if want.isEmpty { return (byId, "no element \(id ?? 0) on the current screen") }
-        // copied with or without its value and marks, or an unnamed one described in the model's own words
-        let fits = byId.map { $0.label.isEmpty || $0.label == "icon" || low($0.label).contains(want) || want.contains(low($0.label)) } ?? false
+        // copied with or without its value and marks, or one without a name, described in the model's own words
+        let fits = byId.map { $0.label.isEmpty || $0.label == "icon" || seen != nil && $0.label.hasPrefix("photo ") || low($0.label).contains(want) || want.contains(low($0.label)) } ?? false
         if let near, !near.isEmpty {
             if fits, let it = byId, it.place.isEmpty || low(it.place).contains(low(near)) { return (it, "") }
             if let it = m.tree.pick(want, near: near) ?? Screen.find(m.app, want, near: near) { return (it, "") }
@@ -1043,6 +1105,8 @@ final class Agent {
         m.flatMap { m in m.items.first { $0.id == m.tree.focusedId }?.label } ?? ""
     }
 
+    /// Models write numbers as numbers, and now and then as text.
+    private static func number(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap(Double.init) }
     private func short(_ s: String, _ n: Int = 40) -> String { s.count > n ? String(s.prefix(n)) + "…" : s }
     private func compact(_ a: [String: Any]) -> String {
         a.map { "\($0.key)=\(String(describing: $0.value).prefix(60))" }.sorted().joined(separator: " ")

@@ -151,7 +151,7 @@ class Runner:
         for combo in s.start:
             self.press(combo)
         before = os.path.getsize(self.tasks) if os.path.exists(self.tasks) else 0
-        env = {**self.env, "MOUSIFY_AUTO_APPROVE": "yes" if s.approve else "no"}
+        env = {**self.env, "MOUSIFY_AUTO_APPROVE": "yes" if s.approve else "no", "MOUSIFY_PICTURES": "1" if opt.pictures or s.group == "pic" else "0"}
         try:
             p = subprocess.run([opt.bin, "--text", " || ".join(s.say), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -170,7 +170,7 @@ class Runner:
             wrong = judge(s, records, lab.snapshot()["state"], script)
             if s.app:
                 front = subprocess.run("lsappinfo info -only name $(lsappinfo front)", shell=True, capture_output=True, text=True).stdout
-                if s.app not in front:
+                if (s.app.strip("!") in front) == s.app.startswith("!"):
                     wrong.append(f"in front is {front.strip()}")
             return not wrong
         self.until(settled, 1.5)
@@ -222,6 +222,7 @@ def main():
     ap.add_argument("ids", nargs="*", help="scenarios or groups (default: all)")
     ap.add_argument("--brain", choices=["live", "flash", "gpt"], help="let this engine's real model decide (needs its API key)")
     ap.add_argument("--model", help="another model for that engine")
+    ap.add_argument("--pictures", action="store_true", help="let the model ask for a picture in every scenario, not only in the group pic")
     ap.add_argument("--browser", default="Safari")
     ap.add_argument("--shard", default="1/1", help="2/4 = the second quarter of the list")
     ap.add_argument("--repeat", type=int, default=1)

@@ -108,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mi.state = e == Engine.current ? .on : .off
             menu.addItem(mi)
         }
+        let pi = item("\(Look.title) — \(Look.detail)", #selector(togglePictures)); pi.state = Look.wanted ? .on : .off
+        menu.addItem(pi)
         menu.addItem(.separator())
         let bh = NSMenuItem(title: L("Open websites in", "افتح المواقع بـ"), action: nil, keyEquivalent: ""); bh.isEnabled = false
         menu.addItem(bh)
@@ -145,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func setEngine(_ sender: NSMenuItem) {
         agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
     }
+    @objc private func togglePictures() { agent.setPictures(!Look.wanted); rebuildMenu() }
     @objc private func setBrowser(_ sender: NSMenuItem) {
         guard let b = Browser.installed.first(where: { $0.id == sender.representedObject as? String }) else { return }
         Browser.choose(b); ui.browser = b; rebuildMenu()
@@ -183,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         for mi in menu.items where mi.action == #selector(setMode(_:)) { mi.state = mi.tag == SafetyMode.current.rawValue ? .on : .off }
+        for mi in menu.items where mi.action == #selector(togglePictures) { mi.state = Look.wanted ? .on : .off }
         for mi in menu.items where mi.action == #selector(setBrowser(_:)) { mi.state = mi.representedObject as? String == Browser.current?.id ? .on : .off }
     }
 }

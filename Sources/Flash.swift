@@ -150,6 +150,9 @@ final class FlashSession: ModelSession {
                 let id = r["id"] as? String ?? ""
                 var fr: [String: Any] = ["name": r["name"] ?? "", "response": r["response"] ?? [:]]
                 if hadId[id] == true { fr["id"] = id }
+                if let jpeg = r["picture"] as? Data {       // low detail: 273 tokens, whatever the size of the picture
+                    fr["parts"] = [["inlineData": ["mimeType": "image/jpeg", "data": jpeg.base64EncodedString()], "mediaResolution": ["level": "media_resolution_low"]] as [String: Any]]
+                }
                 return ["functionResponse": fr]
             }
             history.append(["role": "user", "parts": parts])

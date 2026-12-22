@@ -1,7 +1,170 @@
 import AppKit
+import ScreenCaptureKit
+import Vision
 
-/// The front window as a picture, for what the text of the screen can't tell: icons without a name, charts, photos, colours.
+/// A small picture of the front window, for what its text can't tell: icons without a name, charts, photos, colours.
 /// Off until the user turns it on: the picture goes to the model's provider, and macOS asks for Screen Recording first.
+///
+/// It is made to be cheap. Gemini charges by the detail setting alone (low: 273 tokens, whatever the size), so what counts is
+/// that little detail is enough: only the part that matters is cut out, icons are enlarged, and words on the picture are read
+/// here on the Mac and go along as text. An icon that was pressed keeps its name, so it needs no second picture.
 enum Look {
-    static var on: Bool { Config.env["MOUSIFY_PICTURES"] == "1" }
+    struct Picture {
+        let jpeg: Data, about: String
+        fileprivate let image: CGImage?                     // as it was taken
+        fileprivate let area: CGRect?                       // the part of the screen it shows; nil for a sheet of cut-outs
+        fileprivate let anchor: AXUIElement, at: CGPoint    // what it moves with when the page scrolls, and where that was
+        fileprivate let dots: [UInt8]                       // 160 grey ones across, to tell whether something looks different later
+
+        var isSheet: Bool { area == nil }
+        /// What is written on it, read on this Mac: free, and small print stays readable while the picture itself is coarse.
+        var words: String {
+            guard let image else { return "" }
+            let read = VNRecognizeTextRequest()
+            read.recognitionLevel = .accurate; read.automaticallyDetectsLanguage = true; read.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: image).perform([read])
+            return String((read.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n").prefix(2000))
+        }
+        /// How far the page has moved since; nil when what it shows is gone.
+        fileprivate var moved: CGPoint? { AX.frame(anchor).map { CGPoint(x: $0.minX - at.x, y: $0.minY - at.y) } }
+        func looksLike(_ other: Picture) -> Bool {
+            dots.count == other.dots.count && zip(dots, other.dots).filter { abs(Int($0) - Int($1)) > 14 }.count < 3
+        }
+    }
+
+    /// Where a place is on the screen now, from 0 to 1000 across and down: on the picture `p`, or on an item it doesn't show.
+    static func point(_ x: Double, _ y: Double, on p: Picture?, or it: Item?, page: AXUIElement?) -> CGPoint? {
+        var r = it?.rect
+        if let p, let area = p.area, let by = p.moved, it == nil || CFEqual(p.anchor, it!.el) || page.map({ CFEqual(p.anchor, $0) }) == true { r = area.offsetBy(dx: by.x, dy: by.y) }
+        return r.map { CGPoint(x: $0.minX + $0.width * x / 1000, y: $0.minY + $0.height * y / 1000) }
+    }
+
+    /// The user's choice. It takes effect once macOS allows it, too.
+    static var wanted: Bool {
+        get { UserDefaults.standard.bool(forKey: "pictures") }
+        set { UserDefaults.standard.set(newValue, forKey: "pictures") }
+    }
+    static var title: String { L("Look when text isn't enough", "يتطلّع لما النص ما يكفي") }
+    static var detail: String { L("nameless icons, charts, photos: a small cut-out goes to the model", "أيقونة بلا اسم أو رسم أو صورة: قصّة صغيرة بتنبعت للنموذج") }
+    static var on: Bool { Config.env["MOUSIFY_PICTURES"].map { $0 == "1" } ?? (wanted && CGPreflightScreenCaptureAccess()) }
+
+    /// With an id: that one item. Without: a sheet of everything that has no name, each cut-out under its id. When everything
+    /// has a name, or with `page`: the page as it is.
+    static func take(_ id: Int?, page: Bool, of m: ScreenMap) -> (Picture?, String) {
+        let one = id.flatMap { i in m.items.first { $0.id == i } }
+        if let id, one == nil { return (nil, "no element \(id) on the current screen") }
+        if let one { return around(one, "a picture of \(one.name)", m.app) }
+        let bare = page ? [] : m.items.filter { $0.label == "icon" || $0.label.hasPrefix("photo ") }.prefix(40)
+        if !bare.isEmpty {
+            let all = bare.reduce(CGRect.null) { $0.union($1.rect) }
+            guard let shot = shoot(m.app, all), let img = sheet(shot, bare), let jpeg = pack(img) else { return (nil, "no picture could be taken") }
+            return (Picture(jpeg: jpeg, about: "a sheet with everything on screen that has no name, each under its id", image: nil, area: nil, anchor: bare.first!.el, at: .zero, dots: []), "")
+        }
+        guard let window = m.tree.page?.el ?? AX.window(m.app), let view = m.tree.view ?? AX.frame(window) else { return (nil, "no window") }
+        return picture(of: view, with: window, "a picture of the page", m.app, trim: true)
+    }
+
+    /// An item with a little of what is around it; a small one with more, or nobody could tell where it is.
+    static func around(_ it: Item, _ about: String, _ app: NSRunningApplication) -> (Picture?, String) {
+        let tiny = it.rect.width < 80 && it.rect.height < 80
+        return picture(of: it.rect.insetBy(dx: tiny ? -110 : -24, dy: tiny ? -50 : -16), with: it.el, about, app)
+    }
+
+    /// The same part of the screen once more: a like, a mute or a chosen seat often shows nowhere else.
+    static func again(_ p: Picture, _ app: NSRunningApplication) -> Picture? {
+        guard let area = p.area, let by = p.moved else { return nil }
+        return picture(of: area.offsetBy(dx: by.x, dy: by.y), with: p.anchor, "the same part of the screen, after your click", app).0
+    }
+
+    private static func picture(of area: CGRect, with anchor: AXUIElement, _ about: String, _ app: NSRunningApplication, trim: Bool = false) -> (Picture?, String) {
+        guard var shot = shoot(app, area) else { return (nil, "no picture could be taken") }
+        if trim { shot = shot.trimmed }
+        let r = shot.area, k = min(CGFloat(shot.image.width) / r.width, 768 / r.width)
+        guard r.width > 4, r.height > 4, let jpeg = canvas(CGSize(width: r.width * k, height: r.height * k), { c, size in c.draw(shot.image, in: CGRect(origin: .zero, size: size)) }).flatMap(pack) else { return (nil, "it is not on screen") }
+        return (Picture(jpeg: jpeg, about: about, image: shot.image, area: r, anchor: anchor, at: AX.frame(anchor)?.origin ?? .zero, dots: shot.dots(160)), "")
+    }
+
+    // MARK: taking it
+
+    private struct Shot {
+        let image: CGImage, area: CGRect
+        func cut(_ r: CGRect) -> CGImage? {
+            let k = CGFloat(image.width) / area.width
+            return image.cropping(to: CGRect(x: (r.minX - area.minX) * k, y: (r.minY - area.minY) * k, width: r.width * k, height: r.height * k).integral)
+        }
+        func dots(_ w: Int) -> [UInt8] {
+            let h = max(1, Int(CGFloat(w) * area.height / area.width))
+            var dots = [UInt8](repeating: 255, count: w * h)
+            CGContext(data: &dots, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)?
+                .draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return dots
+        }
+        /// Without its empty margins: the less there is on it, the more of its detail survives.
+        var trimmed: Shot {
+            let w = 200, dots = dots(w), h = dots.count / w, back = dots[dots.count - 1]
+            let used = dots.indices.filter { abs(Int(dots[$0]) - Int(back)) > 8 }
+            guard let top = used.first.map({ $0 / w }), let bottom = used.last.map({ $0 / w }), let left = used.map({ $0 % w }).min(), let right = used.map({ $0 % w }).max() else { return self }
+            let k = area.width / CGFloat(w)
+            let r = CGRect(x: area.minX + CGFloat(left) * k, y: area.minY + CGFloat(top) * k, width: CGFloat(right - left + 1) * k, height: CGFloat(bottom - top + 1) * k).insetBy(dx: -12, dy: -12).intersection(area)
+            return cut(r).map { Shot(image: $0, area: r) } ?? self
+        }
+    }
+
+    /// Only this app's own windows: no other app, no desktop, and not Mousify's panel.
+    private static func shoot(_ app: NSRunningApplication, _ wish: CGRect) -> Shot? {
+        let done = DispatchSemaphore(value: 0); var shot: Shot?
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { content, error in
+            guard let content, let own = content.applications.first(where: { $0.processID == app.processIdentifier }),
+                  let display = content.displays.max(by: { size($0.frame.intersection(wish)) < size($1.frame.intersection(wish)) }) else {
+                Log.d("  no picture: \(error?.localizedDescription ?? "the window is not on a screen")"); done.signal(); return
+            }
+            let area = wish.intersection(display.frame).integral
+            guard size(area) > 0 else { done.signal(); return }
+            let filter = SCContentFilter(display: display, including: [own], exceptingWindows: []), how = SCStreamConfiguration(), k = CGFloat(filter.pointPixelScale)
+            how.sourceRect = area.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+            how.width = Int(area.width * k); how.height = Int(area.height * k)
+            how.showsCursor = false; how.backgroundColor = .white
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: how) { image, error in
+                if let image { shot = Shot(image: image, area: area) } else { Log.d("  no picture: \(error?.localizedDescription ?? "?")") }
+                done.signal()
+            }
+        }
+        return done.wait(timeout: .now() + 4) == .success ? shot : nil
+    }
+    private static func size(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+
+    // MARK: making it small
+
+    private static func canvas(_ size: CGSize, _ draw: (CGContext, CGSize) -> Void) -> CGImage? {
+        let size = CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+        guard size.width >= 1, size.height >= 1, let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.interpolationQuality = .high
+        c.setFillColor(.white); c.fill(CGRect(origin: .zero, size: size))
+        draw(c, size)
+        return c.makeImage()
+    }
+
+    /// The cut-outs in rows, like a printed index: small icons enlarged, photos made smaller, a yellow tag with its id above each.
+    private static func sheet(_ shot: Shot, _ items: ArraySlice<Item>) -> CGImage? {
+        var at: [(item: Item, box: CGRect)] = [], x: CGFloat = 6, y: CGFloat = 0, row: CGFloat = 0
+        for it in items {
+            let r = it.rect, k = it.label == "icon" ? min(3, 60 / r.height, 200 / r.width) : min(1, 230 / r.width, 150 / r.height)
+            let w = r.width * k, h = r.height * k
+            if x + w > 760 { x = 6; y += row; row = 0 }
+            at.append((it, CGRect(x: x, y: y + 22, width: w, height: h)))
+            x += max(w, 36) + 12; row = max(row, h + 30)
+        }
+        return canvas(CGSize(width: (at.map { $0.box.minX + max($0.box.width, 36) }.max() ?? 0) + 6, height: y + row)) { c, size in
+            NSGraphicsContext.saveGraphicsState(); defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)                 // its y goes up
+            for (it, box) in at {
+                let tag = NSAttributedString(string: " \(it.id) ", attributes: [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.black, .backgroundColor: NSColor.systemYellow])
+                tag.draw(at: CGPoint(x: box.minX, y: size.height - box.minY + 2))
+                if let cut = shot.cut(it.rect.intersection(shot.area)) { c.draw(cut, in: CGRect(x: box.minX, y: size.height - box.maxY, width: box.width, height: box.height)) }
+            }
+        }
+    }
+
+    private static func pack(_ image: CGImage) -> Data? { NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.6]) }
 }

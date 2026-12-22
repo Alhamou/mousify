@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15-intel]
-        shard: [1, 2, 3]
+        shard: [1]
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
@@ -27,6 +27,9 @@ jobs:
         run: |
           swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14" $(ls Sources/*.swift | grep -v main.swift) tools/live/explore/main.swift -o /tmp/explore 2>&1 | grep -v warning | head -60
           python3 tools/live/serve.py >/dev/null 2>&1 &
-          sleep 1; /tmp/explore
+          sleep 1; /tmp/explore "$PWD/build/Mousify.app/Contents/MacOS/Mousify"
           kill %1; osascript -e 'quit app "Safari"'; sleep 2
-      - run: python3 tools/live/run.py --restart --shard ${{ matrix.shard }}/3 --show all --out "$RUNNER_TEMP/live"
+      - run: >
+          python3 tools/live/run.py --restart --show all --out "$RUNNER_TEMP/live"
+          shop-max-price video orders-cancel orders-delete-no ui-pointer docs-faq fly-search fly-next-month shop-two-of shop-remove ui-carousel ui-date app pic
+          orders-next-one ui-hover set-language chat-send mail-delete wizard

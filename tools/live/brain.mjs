@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline';
 const require = createRequire(import.meta.url), env = process.env;
 const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
 const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || '', LIVE = /live/.test(MODEL), KEY = env.GEMINI_API_KEY || '';
-const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25;
+const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
 const pause = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
@@ -30,13 +30,15 @@ function eyes() {
     const l = [...e.classList].map(c => c.toLowerCase()), set = l.map(c => c.match(/^(?:lucide|fa|bi|mdi|icon)-([\w-]+)$/)?.[1]).find(Boolean);
     return set || (e.id.length < 30 && e.id) || l.find(c => /zoom|plus|minus|close|delete|remove|add|edit|next|prev|back|left|right|up|down|search|menu|more|rotate|reset|play|pause|copy|share|send|save/.test(c)) || '';
   };
+  // Screen.learnedName: an icon that was recognised on a picture and pressed keeps that name
+  const learned = e => { const r = e.getBoundingClientRect(); return (window.__learned || []).findLast(n => Math.hypot(n.x - r.left - r.width / 2, n.y - r.top - r.height / 2) < 12)?.name || ''; };
   const nameOf = (e, role) => {
     const by = e.getAttribute('aria-labelledby');
     let n = (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' ')) || e.getAttribute('aria-label') || '';
     if (!n && e.labels?.length) { const c = e.labels[0].cloneNode(true); c.querySelectorAll('select,input,textarea,button').forEach(x => x.remove()); n = c.textContent; }
     if (!clean(n) && !FIELD.has(role)) n = e.innerText;
     if (!clean(n)) n = e.title || e.alt || e.placeholder || e.getAttribute('data-placeholder') || '';
-    if (!clean(n) && !FIELD.has(role)) n = PASSIVE.has(role) ? '' : 'icon' + (own(e) && ':' + own(e));
+    if (!clean(n) && !FIELD.has(role)) n = PASSIVE.has(role) ? '' : 'icon' + ((own(e) || learned(e)) && ':' + (own(e) || learned(e)));
     return clean(n);
   };
   const read = e => {
@@ -141,10 +143,10 @@ function eyes() {
       return { title: document.title, url: location.href, dialog: now.dialog, busy: now.busy, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
     },
     /// Agent.resolve: the element a call means, or why there is none
-    resolve({ id, label, near }) {
-      const byId = now.items[id - 1], w = low(label);
+    resolve({ id, label, near, seen }) {
+      now ||= collect('here'); const byId = now.items[id - 1], w = low(label);
       if (!w) return byId ? this.take(byId) : { error: `no element ${id || 0} on the current screen` };
-      const fits = byId && (!byId.label || byId.label === 'icon' || low(byId.label).includes(w) || w.includes(low(byId.label)));
+      const fits = byId && (!byId.label || byId.label === 'icon' || (seen && byId.label.startsWith('photo ')) || low(byId.label).includes(w) || w.includes(low(byId.label)));
       const anywhere = () => ['above', 'below'].map(s => pick(collect(s), label, near)).find(Boolean);
       if (near) {
         if (fits && (!byId.place || low(byId.place).includes(low(near)))) return this.take(byId);
@@ -222,26 +224,36 @@ class World {
     return m;
   }
 
-  /// Look.swift: the smallest picture that answers the question. One element; or a sheet with only what has no name, cut out and
-  /// enlarged, each with its id; or, when everything has a name, the part of the window that isn't empty.
-  async picture(id) {
-    const all = this.map.items, one = all[id - 1], shot = (await this.page.screenshot({ type: 'png' })).toString('base64');
-    const plain = all.filter(i => i.label === 'icon' || i.label.startsWith('photo ')).map(i => ({ id: all.indexOf(i) + 1, x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h, big: i.label !== 'icon' }));
-    const box = l => { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - 24), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - 16); return { x, y, w: Math.min(1280, Math.max(...l.map(i => i.x + i.w / 2)) + 24) - x, h: Math.min(660, Math.max(...l.map(i => i.y + i.h / 2)) + 16) - y }; };
-    const sheet = !one && plain.length > 0, area = one ? box([one]) : box(all.length ? all : [{ x: 640, y: 330, w: 1280, h: 660 }]);
-    this.seen = sheet ? null : area; this.easel ||= await (await browser.newContext()).newPage();
-    const data = await this.easel.evaluate(async ({ shot, plain, area, sheet }) => {
+  /// Look.swift. `area` as it looks now; or, without one, a sheet with only the `plain` items, cut out and enlarged, each under its id
+  async snap(area, plain, about) {
+    const shot = (await this.page.screenshot({ type: 'png' })).toString('base64'); this.easel ||= await (await browser.newContext()).newPage();
+    const [jpeg, dots] = await this.easel.evaluate(async ({ shot, plain, area }) => {
       const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob()), c = document.createElement('canvas'), g = c.getContext('2d');
-      if (!sheet) { const k = Math.min(1, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
+      if (area) { const k = Math.min(1, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
         let x = 6, y = 0, row = 0; const at = [];
-        for (const t of plain.slice(0, 40)) { const k = t.big ? Math.min(1, 230 / t.w, 150 / t.h) : Math.min(3, 60 / t.h, 200 / t.w), w = t.w * k, h = t.h * k; if (x + w > 760) { x = 6; y += row; row = 0; } at.push({ ...t, X: x, Y: y + 22, W: w, H: h }); x += Math.max(w, 26) + 12; row = Math.max(row, h + 30); }
-        c.width = Math.max(...at.map(t => t.X + Math.max(t.W, 26))) + 6; c.height = y + row; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        for (const t of plain.slice(0, 40)) { const k = t.big ? Math.min(1, 230 / t.w, 150 / t.h) : Math.min(3, 60 / t.h, 200 / t.w), w = t.w * k, h = t.h * k; if (x + w > 760) { x = 6; y += row; row = 0; } at.push({ ...t, X: x, Y: y + 22, W: w, H: h }); x += Math.max(w, 36) + 12; row = Math.max(row, h + 30); }
+        c.width = Math.max(...at.map(t => t.X + Math.max(t.W, 36))) + 6; c.height = y + row; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
         for (const t of at) { g.fillStyle = '#ffe400'; g.fillRect(t.X, t.Y - 20, 8 + 10 * String(t.id).length, 18); g.fillStyle = '#000'; g.font = 'bold 15px Helvetica, Arial'; g.fillText(t.id, t.X + 4, t.Y - 6); g.drawImage(img, t.x, t.y, t.w, t.h, t.X, t.Y, t.W, t.H); }
       }
-      return c.toDataURL('image/jpeg', 0.6).split(',')[1];
-    }, { shot, plain, area, sheet });
-    if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(data, 'base64'));
-    return [{ result: sheet ? 'a sheet with everything on screen that has no name, each under its id' : one ? `a picture of ${one.name}` : 'a picture of the page', picture: data }, 0];
+      const s = document.createElement('canvas'); s.width = 160; s.height = Math.max(1, 160 * c.height / c.width | 0); const q = s.getContext('2d'); q.drawImage(c, 0, 0, s.width, s.height);
+      return [c.toDataURL('image/jpeg', 0.6).split(',')[1], [...q.getImageData(0, 0, s.width, s.height).data].filter((_, i) => i % 4 === 1)];
+    }, { shot, plain, area });
+    return { jpeg, dots, area, about };
+  }
+  box(l, dx = 24, dy = 16) { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - dx), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - dy); return { x, y, w: Math.min(1280, Math.max(...l.map(i => i.x + i.w / 2)) + dx) - x, h: Math.min(660, Math.max(...l.map(i => i.y + i.h / 2)) + dy) - y }; }
+  around(it, about) { return it.w < 80 && it.h < 80 ? this.snap(this.box([it], 110, 50), [], about) : this.snap(this.box([it]), [], about); }
+  async picture(id, whole) {
+    const all = this.map.items, one = all[id - 1]; if (id && !one) return [{ error: `no element ${id} on the current screen` }, 0];
+    const plain = whole || one ? [] : all.filter(i => i.label === 'icon' || i.label.startsWith('photo ')).map(i => ({ id: all.indexOf(i) + 1, x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h, big: i.label !== 'icon' }));
+    const p = this.seen = one ? await this.around(one, `a picture of ${one.name}`) : plain.length ? await this.snap(null, plain, 'a sheet with everything on screen that has no name, each under its id')
+      : await this.snap(this.box(all.length ? all : [{ x: 640, y: 330, w: 1280, h: 660 }]), [], 'a picture of the page');
+    p.uid = one?.uid; if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(p.jpeg, 'base64'));
+    return [{ result: p.about, picture: p.jpeg }, 0];
+  }
+  /// Agent.newLook: what was clicked, when it looks different now
+  async newLook() {
+    const b = this.before; if (!b || this.alert) return null;
+    const now = await this.snap(b.area, [], 'the same part of the screen, after your click'); return b.dots.filter((d, i) => Math.abs(d - now.dots[i]) > 14).length >= 3 ? { ...now, uid: b.uid } : null;
   }
 
   async hand(at, { double, right }) {
@@ -257,16 +269,18 @@ class World {
     }
     if (this.blank && ['click', 'read_page', 'scroll', 'scroll_to', 'drag'].includes(name)) return [{ error: 'this is an empty tab' }, 0];
     switch (name) {
-      case 'look': return this.picture(+a.id || 0);
+      case 'look': return this.picture(+a.id || 0, a.page);
       case 'click': {
-        if (a.x !== undefined && a.y !== undefined && !a.id) {      // something only the picture shows
+        if (a.x !== undefined && a.y !== undefined) {      // a place on the picture: a seat, a pin on a map
+          const on = this.map.items[a.id - 1], p = this.seen, r = p?.area && (!on || !p.uid || p.uid === on.uid) ? p.area : on && { x: on.x - on.w / 2, y: on.y - on.h / 2, w: on.w, h: on.h };
+          if (!r) return [{ error: 'x and y are a place on the picture you looked at last, and that one shows none: call look with an id or page=true first' }, 0];
           if (!gate(risk(a.label || ''))) return [{ declined: true }, 0];
-          const v = this.seen || { x: 0, y: 0, w: 1280, h: 660 };
-          this.last = { uid: 'at', role: 'point', label: a.label || '', name: `the point ${a.x},${a.y}` }; await this.hand({ x: v.x + a.x / 1000 * v.w, y: v.y + a.y / 1000 * v.h }, a); return [{ result: `clicked at ${a.x},${a.y}` }, 1];
+          this.before = await this.snap(r, [], ''); await this.hand({ x: r.x + a.x / 1000 * r.w, y: r.y + a.y / 1000 * r.h }, a); return [{ result: `clicked at ${a.x},${a.y}` }, 1];
         }
-        const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
+        const it = await js(x => __mousify.resolve(x), { ...a, seen: !!this.seen }); if (it.error) return [it, 0];
         if (!gate(risk(it.label.startsWith('icon') ? `${it.label} ${a.label || ''}` : it.label, it.dialog?.said))) return [{ declined: true }, 0];
-        this.last = it; await this.hand(it, a);
+        this.last = it; if (PICTURES && ['btn', 'img'].includes(it.role)) this.before = await this.around(it, '');
+        await this.hand(it, a);
         return [{ result: `${a.double ? 'double-clicked' : a.right ? 'opened menu' : 'pressed'} ${it.name}` }, it.role === 'link' || a.double ? 2 : 1];
       }
       case 'type_text': {
@@ -299,7 +313,7 @@ class World {
     }
   }
   async go(text) {
-    const t = text.trim(), web = !/\s/.test(t) && (/^https?:\/\//.test(t) || /^(localhost|127\.)/.test(t) || /\./.test(t));
+    const t = text.trim(), web = !/\s/.test(t) && !/^(?!https?:)[a-z-]+:(?!\d)/i.test(t) && (/^https?:\/\//.test(t) || /^(localhost|127\.)/.test(t) || /\./.test(t));
     if (!web) return [{ error: 'not a web address. To search the web open https://www.google.com/search?q=words' }, 0];
     const url = /^https?:/.test(t) ? t : (/^(localhost|127\.)/.test(t) ? 'http://' : 'https://') + t;
     const page = this.blank ? this.page : await this.ctx.newPage(); this.watch(page); this.blank = false;
@@ -424,7 +438,7 @@ class Agent {
       this.brain = MODEL && LIVE ? new Live() : new Flash(); this.sent = '';
       if (this.memory.length) this.brain.text('MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n'));
     }
-    const m = await w.look(), arabic = /[\u0600-\u06ff]/.test(say);
+    w.seen = null; const m = await w.look(), arabic = /[\u0600-\u06ff]/.test(say);
     this.brain.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say); this.sent = m.text;
     const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
@@ -459,7 +473,7 @@ class Agent {
         if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); this.brain.answer(out); }
         return;
       }
-      w.last = null; const was = w.map; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; w.before = null; const was = w.map; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
       if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
@@ -469,17 +483,28 @@ class Agent {
       if (a.finish === true && !r.error) {
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
-          : c.name === 'click' && !(await this.reacts(was)) ? ['no effect', 'Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.'] : null;
+          : c.name === 'click' && !(await this.reacts(was)) && !(await w.newLook()) ? ['no effect', 'Not finished: ' + this.noEffect('check whether it worked before you end the request.')] : null;
         if (!why) { t.end = 'finish'; t.result = 'done: ' + r.result; return; }
         t.guards.push('finish ignored: ' + why[0]); r.note = why[1];
       }
       reply(r);
     }
-    const end = out[out.length - 1].response;
+    const end = out[out.length - 1].response, last = calls[out.length - 1];
     if (settle) {
-      const old = w.map, m = await this.settled(settle, old, settle > 1 || !!w.last);
-      if (m.text !== this.sent) { end.screen = m.text + m.glance; if (w.last && calls[calls.length - 1].name === 'click' && m.gist === old.gist) end.warning = 'the click itself changed nothing. If it should have, click it once more: the second click uses the real mouse.'; const what = changes(old, m); if (what) end.changed = what; this.sent = m.text; t.still = 0; if (what) t.trail.push('   = ' + what.slice(0, 200)); }
-      else { end.screen = 'unchanged'; if (++t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); } else if (w.last) end.warning = 'nothing changed on screen. If it should have, click it once more: the second click uses the real mouse.'; }
+      const old = w.map, m = await this.settled(settle, old, settle > 1 || !!w.last), clicked = last.name === 'click', still = clicked ? m.gist === old.gist : m.text === this.sent;
+      const look = still ? await w.newLook() : null, icon = w.last?.label === 'icon' && w.seen && !w.seen.area && last.args.label;
+      if (look) { end.look = 'it looks different now: see the picture'; end.picture = look.jpeg; w.seen = look; t.trail.push('   = it looks different now'); }
+      if (m.text !== this.sent) {
+        end.screen = m.text + m.glance; this.sent = m.text; t.still = 0;
+        if (still && !look && w.last) end.warning = 'the click itself: ' + this.noEffect('click it once more: the second click uses the real mouse.');
+        const what = changes(old, m); if (what) { end.changed = what; t.trail.push('   = ' + what.slice(0, 200)); }
+      } else {
+        end.screen = 'unchanged'; t.still = look ? 0 : t.still + 1;
+        if (t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); }
+        else if (!look && w.last) end.warning = this.noEffect('click it once more: the second click uses the real mouse.');
+        else if (!look && w.before) end.warning = 'nothing changed, on the picture neither: there is nothing to click at that place. Look again.';
+      }
+      if (icon && (look || !still) && !/^icon/.test(icon)) await w.page.evaluate(x => (window.__learned ||= []).push(x), { x: w.last.x, y: w.last.y, name: icon.toLowerCase().slice(0, 24) }).catch(() => {});
     }
     if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''} | step ${t.steps}/${MAX_STEPS}`;
     this.brain.answer(out);
@@ -490,6 +515,10 @@ class Agent {
     if (CHANGING.has(c.name) && c.name !== 'quit_app' && /unclear/i.test(t.target) && t.guards.filter(g => g.startsWith('unclear')).length < 2) return ['unclear target', "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, by name. If you now know the exact item, put it in target and call again."];
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
+  }
+  noEffect(then) {
+    return this.world.before ? 'nothing changed on screen, and it looks the same as before. If it should have changed, ' + then
+      : 'nothing changed in the text of the screen. A button that only switches something on or off (like, star, mute) often shows that in its look alone: then it worked, so don\'t click it again. Otherwise, ' + then;
   }
   async reacts(old) { for (let i = 0; i < 7; i++) { await pause(100); if ((await this.world.look()).gist !== old.gist) return true; } return false; }
   /// Agent.settledMap: until something has happened, nothing new is loading and the page holds still

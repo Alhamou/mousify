@@ -67,7 +67,8 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         send(["clientContent": ["turns": [["role": "user", "parts": [["text": text]]]], "turnComplete": turnComplete]])
     }
     func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {      // after a question the model ends its turn by itself
-        send(["toolResponse": ["functionResponses": responses]])
+        for case let jpeg as Data in responses.map({ $0["picture"] }) { send(["realtimeInput": ["video": ["data": jpeg.base64EncodedString(), "mimeType": "image/jpeg"]]]) }
+        send(["toolResponse": ["functionResponses": responses.map { r in r.filter { $0.key != "picture" } }]])
     }
 
     private func send(_ obj: [String: Any], queueIfNotReady: Bool = true) {

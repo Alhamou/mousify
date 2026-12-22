@@ -245,44 +245,58 @@ enum Actions {
         return min(hi, max(lo, t.hasSuffix("%") ? lo + (hi - lo) * n / 100 : n))
     }
 
+    /// Something that goes up and down step by step: a slider, or one part of a date (its month, its year).
+    private struct Dial {
+        let el: AXUIElement
+        var value: Double? {
+            let v = AX.attr(el, kAXValueAttribute)
+            return (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        }
+        func step(_ up: Bool) { AXUIElementPerformAction(el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) }
+
+        /// The value once it is another one than `v`: Safari tells it a moment late. The same `v` when nothing moves.
+        func moved(from v: Double?, within seconds: TimeInterval = 0.45) -> Double? {
+            let end = Date().addingTimeInterval(seconds)
+            repeat { usleep(25_000); if let n = value, n != v { return n } } while Date() < end
+            return v
+        }
+
+        /// Walks to `goal`: one step to see how far it goes, then all the others at once. `far` covers a long way in one go.
+        /// Returns where it ended, `v` when it doesn't move this way.
+        func walk(from v: Double?, to goal: Double, by step: (Bool) -> Void, far: (() -> Void)? = nil) -> Double? {
+            func go(_ n: Int, up: Bool, from old: Double?) -> Double? {
+                for _ in 0..<n { step(up); usleep(12_000) }
+                var now = moved(from: old)
+                for _ in 0..<12 { let next = moved(from: now, within: 0.12); if next == now { break }; now = next }
+                return now
+            }
+            guard var now = go(1, up: (v ?? -Double.infinity) < goal, from: v), now != v else { return v }
+            let size = v.map { abs(now - $0) } ?? 1
+            for _ in 0..<3 where abs(now - goal) > size / 2 {
+                let n = Int((abs(now - goal) / size).rounded())
+                if n > 40, let far { far(); now = moved(from: now) ?? now } else { now = go(n, up: now < goal, from: now) ?? now }
+            }
+            return now
+        }
+    }
+
     private static func slide(_ text: String, _ it: Item) -> Typed {
+        let dial = Dial(el: it.el)
         func number(_ k: String) -> Double? { (AX.attr(it.el, k) as? NSNumber)?.doubleValue }
-        guard let start = number(kAXValueAttribute) else { return ("", nil, "this slider doesn't tell its value: drag it, or click it and use the arrow keys") }
+        guard let start = dial.value else { return ("", nil, "this slider doesn't tell its value: drag it, or click it and use the arrow keys") }
         let lo = number(kAXMinValueAttribute) ?? 0, hi = number(kAXMaxValueAttribute) ?? 100
         guard let goal = amount(text, lo, hi) else { return ("", nil, "not a number: \(text). It goes from \(short(lo)) to \(short(hi))") }
         func close(_ v: Double) -> Bool { abs(v - goal) <= (hi - lo) / 200 }
-        /// The value once it is another one than `v`: Safari tells it a moment late. The same `v` when nothing moves.
-        func moved(from v: Double, within seconds: TimeInterval = 0.45) -> Double {
-            let end = Date().addingTimeInterval(seconds)
-            repeat { usleep(25_000); if let n = number(kAXValueAttribute), n != v { return n } } while Date() < end
-            return v
-        }
-        /// `n` steps at once, then the value they led to.
-        func go(_ n: Int, _ step: (Bool) -> Void, up: Bool, from v: Double) -> Double {
-            for _ in 0..<n { step(up); usleep(12_000) }
-            var now = moved(from: v)
-            for _ in 0..<12 { let next = moved(from: now, within: 0.12); if next == now { break }; now = next }
-            return now
-        }
         AXUIElementSetAttributeValue(it.el, kAXValueAttribute as CFString, NSNumber(value: goal))
-        var v = moved(from: start, within: 0.25)
-        // it can't be set: count how far one step goes, then take all of them. With its own actions, else with the arrow keys
-        let ways: [(String, (Bool) -> Void)] = [
-            ("actions", { up in _ = AXUIElementPerformAction(it.el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) }),
-            ("keys", { up in _ = press(up ? "right" : "left") })]
-        for (way, step) in ways where !close(v) {
-            if way == "keys" { AXUIElementSetAttributeValue(it.el, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
-            let first = go(1, step, up: v < goal, from: v), size = abs(first - v)
-            if size == 0 { continue }                                                   // it doesn't move this way
-            v = first
-            for _ in 0..<3 where abs(v - goal) > size / 2 {
-                let n = Int((abs(v - goal) / size).rounded())
-                if n > 40 {                                                             // far away: click there, then step the rest
-                    mouseClick(at: CGPoint(x: it.rect.minX + it.rect.width * CGFloat((goal - lo) / (hi - lo)), y: it.rect.midY), double: false, right: false)
-                    v = moved(from: v)
-                } else { v = go(n, step, up: v < goal, from: v) }
+        var v = dial.moved(from: start, within: 0.25) ?? start
+        if !close(v) {                                                                  // Safari says it was set, and nothing happened
+            let far = { mouseClick(at: CGPoint(x: it.rect.minX + it.rect.width * CGFloat((goal - lo) / max(hi - lo, 0.001)), y: it.rect.midY), double: false, right: false) }
+            let before = v
+            v = dial.walk(from: v, to: goal, by: dial.step, far: far) ?? v
+            if v == before {
+                AXUIElementSetAttributeValue(it.el, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000)
+                v = dial.walk(from: v, to: goal, by: { up in _ = press(up ? "right" : "left") }, far: far) ?? v
             }
-            break
         }
         let says = AX.str(it.el, kAXValueDescriptionAttribute) ?? short(v)
         if v == start, !close(v) { return ("", nil, "the slider stays at \(says)") }
@@ -292,23 +306,59 @@ enum Actions {
 
     /// Date and time fields take "2027-02-14", "14:30" or both.
     private static func pick(day text: String, _ it: Item) -> Typed {
-        let read = DateFormatter(); read.locale = Locale(identifier: "en_US_POSIX")
+        let text = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "T", with: " ")
+        let read = DateFormatter(); read.locale = Locale(identifier: "en_US_POSIX"); read.timeZone = Screen.isWeb(it.el) ? TimeZone(identifier: "UTC") : .current
         var want: Date?, template = ""
         for (format, t) in [("yyyy-MM-dd", "yyyyMMdd"), ("HH:mm", "jjmm"), ("yyyy-MM-dd HH:mm", "yyyyMMddjjmm")] where want == nil {
-            read.dateFormat = format; want = read.date(from: text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "T", with: " ")); template = t
+            read.dateFormat = format; want = read.date(from: text); template = t
         }
         guard let want else { return ("", nil, "write a date as YYYY-MM-DD and a time as HH:MM") }
-        func now() -> String { Screen.dateText(AX.attr(it.el, kAXValueAttribute)) }
-        // typed digit by digit, in the order this Mac writes dates
-        let type = DateFormatter(); type.locale = Locale(identifier: "en_US_POSIX")
-        type.dateFormat = (DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: .current) ?? template).filter { "yMdHhma".contains($0) }
-            .replacingOccurrences(of: "yyyy|y", with: "yyyy", options: .regularExpression)
-            .replacingOccurrences(of: "M+", with: "MM", options: .regularExpression).replacingOccurrences(of: "d+", with: "dd", options: .regularExpression)
-        focus(it)
-        guard typeKeys(type.string(from: want)) else { return ("", nil, "this keyboard layout has no digits: type the date by hand") }
-        usleep(100_000)
+        func now() -> String { Screen.dateText(it.el, AX.attr(it.el, kAXValueAttribute)) }
+        func there() -> Bool { let s = now(); return s == text || s.hasPrefix(text + " ") || s.hasSuffix(" " + text) }
+        let before = now()
+        if there() { return ("it shows \(text) already", nil, nil) }
+        AXUIElementSetAttributeValue(it.el, kAXValueAttribute as CFString, want as NSDate)           // Mac apps take the date itself
+        for _ in 0..<6 where !there() { usleep(40_000) }
+        let order = Array(DateFormatter.dateFormat(fromTemplate: template, options: 0, locale: .current) ?? template)      // how this Mac writes dates
+            .reduce(into: [Character]()) { l, c in if "yMdHhma".contains(c), !l.contains(c) { l.append(c) } }
+        if !there() {                                                                               // web pages: month, day and year each step up and down
+            var parts: [AXUIElement] = [], seen = 0
+            func look(_ e: AXUIElement) { seen += 1; if seen > 60 { return }; for k in AX.kids(e) { if AX.role(k) == "AXIncrementor" { parts.append(k) } else { look(k) } } }
+            look(it.el)
+            var cal = Calendar(identifier: .gregorian); cal.timeZone = read.timeZone
+            let c = cal.dateComponents([.year, .month, .day, .hour, .minute], from: want), hour = c.hour ?? 0
+            let half = order.contains("a")
+            let goals: [Character: Int?] = ["y": c.year, "M": c.month, "d": c.day, "H": hour, "h": half ? (hour + 11) % 12 + 1 : hour, "m": c.minute]
+            func letter(_ i: Int) -> Character? {
+                let name = (AX.str(parts[i], kAXDescriptionAttribute) ?? "").lowercased()
+                let known: [(Character, [String])] = [("y", ["year", "jahr", "سنة", "عام"]), ("M", ["month", "monat", "شهر"]), ("d", ["day", "tag", "يوم"]),
+                                                      ("h", ["hour", "stunde", "ساع"]), ("m", ["minute", "دقي"]), ("a", ["am/pm", "صباح", "ص/م"])]
+                return known.first { $0.1.contains { name.contains($0) } }?.0 ?? (parts.count == order.count ? order[i] : nil)
+            }
+            let named = parts.indices.compactMap { i in letter(i).map { (parts[i], $0) } }
+            for k in Array("yMdHhm") {                                                               // the year first: it decides whether the day exists
+                guard let part = named.first(where: { $0.1 == k })?.0, let goal = goals[k] ?? nil else { continue }
+                let dial = Dial(el: part)
+                if let v = dial.value, Int(v) == goal { continue }
+                _ = dial.walk(from: dial.value, to: Double(goal), by: dial.step)
+            }
+            if let part = named.first(where: { $0.1 == "a" })?.0, let v = AX.str(part, kAXValueAttribute)?.lowercased() {
+                if (v.contains("p") || v.contains("م")) != (hour >= 12) { Dial(el: part).step(true) }
+            }
+            for _ in 0..<8 where !parts.isEmpty && !there() { usleep(50_000) }
+        }
+        if !there(), now() == before {                                                              // typed digit by digit, in the order this Mac writes dates
+            let type = DateFormatter(); type.locale = Locale(identifier: "en_US_POSIX"); type.timeZone = read.timeZone
+            type.dateFormat = String(order).replacingOccurrences(of: "y", with: "yyyy").replacingOccurrences(of: "M", with: "MM").replacingOccurrences(of: "d", with: "dd")
+                .replacingOccurrences(of: "H", with: "HH").replacingOccurrences(of: "h", with: "hh").replacingOccurrences(of: "m", with: "mm")
+            mouseClick(at: CGPoint(x: it.rect.minX + min(14, it.rect.width / 6), y: it.rect.midY), double: false, right: false)
+            usleep(80_000)
+            _ = typeKeys(type.string(from: want))
+            for _ in 0..<8 where !there() { usleep(50_000) }
+        }
         let shows = now()
-        return ("set \(it.role) \"\(it.label)\" to \(text)", shows == text ? nil : shows, nil)
+        if !there(), shows == before { return ("", nil, "the date stays at \(shows.isEmpty ? "nothing" : shows): open its calendar and click the day") }
+        return ("set \(it.role) \"\(it.label)\" to \(text)", there() ? nil : shows, nil)
     }
 
     private static func isFocused(_ e: AXUIElement) -> Bool { (AX.attr(e, kAXFocusedAttribute) as? Bool) ?? false }

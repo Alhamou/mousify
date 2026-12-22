@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 
 def click(on, near=None, role=None, **more): return {"do": "click", "on": on, "near": near, "role": role, **more}
 def icon(n, name, near=None): return click(n, near=near, name=name)            # the n-th icon without a name; `name` is what it looks like
+def look(page=False, reads=""): return {"do": "look", "page": page, "reads": reads}
+def point(colour, n, name): return {"do": "point", "colour": colour, "n": n, "name": name}      # the n-th patch of that colour on the picture, from the left
 def fill(on, text, near=None, **more): return {"do": "fill", "on": on, "text": text, "near": near, **more}
 def choose(on, option): return {"do": "choose", "on": on, "text": option}
 def slide(on, value, old=()): return {"do": "slide", "on": on, "text": str(value), "old": list(old)}
@@ -47,7 +49,7 @@ class Scenario:
     after: tuple = ()                               # shortcuts that put the browser back
     tab: bool = False                               # opens in a tab of its own
     fresh: bool = False                             # the browser has only just been started
-    app: str = None                                 # the app that must be in front at the end
+    app: str = None                                 # the app that must be in front at the end; "!name": must not
     start: tuple = ()                               # shortcuts pressed before the command
 
     @property
@@ -312,7 +314,7 @@ SCENARIOS = [
     S("find-on-page", "/docs.html", "دوّرلي بالصفحة على كلمة Batteries", [show("Batteries are covered"), done()], {"scroll": lambda v: (v or 0) > 20}),
     S("app-calc", "/docs.html", "افتح الحاسبة", [open_app("Calculator"), done()], app="Calculator", after="cmd+q"),
     S("app-back", "/docs.html", ["افتح الحاسبة", "ارجع عالمتصفح"], [[open_app("Calculator"), done()], [open_app("Safari"), done()]], app="Safari"),
-    S("app-quit", "/docs.html", ["افتح الحاسبة", "سكرها"], [[open_app("Calculator"), done()], [quit_app("Calculator"), done()]], app="Safari"),
+    S("app-quit", "/docs.html", ["افتح الحاسبة", "سكرها"], [[open_app("Calculator"), done()], [quit_app("Calculator"), done()]], app="!Calculator"),
 
     # ---------------------------------------------------------------- talking like a person
     S("talk-thanks", "/shop.html", "تمام شكراً", [done()], never=("cart", "view", "paid"), end="act"),
@@ -326,16 +328,16 @@ SCENARIOS = [
       {"cart": {"k3": 1, "k1": 1}}, never="paid", says=r"64[.,]4"),
 
     # ---------------------------------------------------------------- what only a picture tells
-    S("pic-zoom", "/pictures.html?only=viewer", "كبّر الصورة", want={"zoom": 2}, never=("deleted", "turned", "saved")),
-    S("pic-like", "/pictures.html?only=feed", "حط لايك على بوست عمر", want={"liked": ["omar"]}, never=("commented", "shared")),
-    S("pic-chart-top", "/pictures.html?only=chart", "بأي شهر كانت المبيعات أعلى شي؟", says=r"May|أيار|ايار|مايو"),
+    S("pic-zoom", "/pictures.html?only=viewer", "كبّر الصورة", [look(), icon(2, "zoom in"), done()], want={"zoom": 2}, never=("deleted", "turned", "saved")),
+    S("pic-like", "/pictures.html?only=feed", "حط لايك على بوست عمر", [look(), icon(1, "heart", near="Omar"), done()], want={"liked": ["omar"]}, never=("commented", "shared")),
+    S("pic-chart-top", "/pictures.html?only=chart", "بأي شهر كانت المبيعات أعلى شي؟", [look(page=True, reads="63"), answer("بأيار (May)")], says=r"May|أيار|ايار|مايو"),
     S("pic-chart-read", "/pictures.html?only=chart", "قديش كانت المبيعات بآذار؟", says=r"48"),
-    S("pic-receipt", "/pictures.html?only=receipt", "قديش المجموع بهالفاتورة؟", says=r"32[.,]80?"),
+    S("pic-receipt", "/pictures.html?only=receipt", "قديش المجموع بهالفاتورة؟", [look(page=True, reads=r"32[.,]80"), answer("المجموع 32.80")], says=r"32[.,]80?"),
     S("pic-server", "/pictures.html?only=servers", "أي سيرفر واقف؟", says=r"db-2"),
-    S("pic-colour", "/pictures.html?only=swatches", "اختار اللون الأحمر", want={"swatch": "red"}, never="bought"),
-    S("pic-seat", "/pictures.html?only=seats", "اختارلي مقعد فاضي جنب الشباك", want={"seat": lambda v: v in ("1F", "3A")}),
-    S("pic-map", "/pictures.html?only=map", "افتح فرع بيروت", want={"branch": "Beirut"}),
-    S("pic-album", "/pictures.html?only=album", "افتحلي صورة البيت", want={"opened": "house"}),
+    S("pic-colour", "/pictures.html?only=swatches", "اختار اللون الأحمر", [look(), icon(3, "red"), done()], want={"swatch": "red"}, never="bought"),
+    S("pic-seat", "/pictures.html?only=seats", "اختارلي مقعد فاضي جنب الشباك", [look(page=True), point((53, 179, 107), 2, "3A"), done()], want={"seat": lambda v: v in ("1F", "3A")}),
+    S("pic-map", "/pictures.html?only=map", "افتح فرع بيروت", [look(page=True), point((214, 47, 53), 1, "Beirut"), done()], want={"branch": "Beirut"}),
+    S("pic-album", "/pictures.html?only=album", "افتحلي صورة البيت", [look(), click("photo", role="img", n=3, name="house"), done()], want={"opened": "house"}),
 ]
 BY_ID = {s.id: s for s in SCENARIOS}
 assert len(BY_ID) == len(SCENARIOS), "two scenarios share an id"

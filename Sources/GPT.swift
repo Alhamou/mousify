@@ -82,6 +82,10 @@ final class GPTSession: NSObject, ModelSession, URLSessionWebSocketDelegate {
             let out = (try? JSONSerialization.data(withJSONObject: r["response"] ?? [:])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
             send(["type": "conversation.item.create",
                   "item": ["type": "function_call_output", "call_id": r["id"] as? String ?? "", "output": out]])
+            if let jpeg = r["picture"] as? Data {
+                send(["type": "conversation.item.create", "item": ["type": "message", "role": "user", "content": [
+                    ["type": "input_image", "detail": "low", "image_url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]]] as [String: Any]])
+            }
         }
         if wait { lock.lock(); busy = false; lock.unlock() } else { respond() }
     }

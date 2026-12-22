@@ -87,6 +87,10 @@ enum AX {
         guard AXValueGetValue(p as! AXValue, .cgPoint, &pt), AXValueGetValue(s as! AXValue, .cgSize, &sz) else { return nil }
         return CGRect(origin: pt, size: sz)
     }
+    static func settable(_ e: AXUIElement, _ k: String) -> Bool {
+        var b: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(e, k as CFString, &b) == .success && b.boolValue
+    }
     static func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
     static func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute) ?? "" }
 
@@ -158,7 +162,7 @@ struct Node {
 final class Walker {
     private(set) var items: [Item] = []
     private(set) var above: [AXUIElement] = [], below: [AXUIElement] = []     // parts of the page that are scrolled away
-    private(set) var page: (el: AXUIElement, frame: CGRect)?                  // the largest web page
+    private(set) var page: (el: AXUIElement, frame: CGRect, url: String?)?    // the largest web page
     private(set) var view: CGRect?                                            // the part of the screen it shows in
     private(set) var focusedId: Int?
     private(set) var full = false                                             // stopped early: more than it may keep
@@ -188,7 +192,7 @@ final class Walker {
         let box = spans.count
         spans.append(items.count..<items.count); chain.append(box)
         if n.busy { busy = true }
-        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r); pageBox = box; pageRoot = chain.first; view = clip.map { $0.intersection(r) } }
+        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r, n.url); pageBox = box; pageRoot = chain.first; view = clip.map { $0.intersection(r) } }
         if depth > 0, ["AXApplicationDialog", "AXApplicationAlertDialog", "AXDialog"].contains(n.subrole) || n.role == "AXSheet" { dialogBox = box }
         if let it = read(n) { keep(it, link: n.role == "AXLink" ? n.url : nil) }
         // scroll areas clip their children, so rows that are scrolled away don't leak in
@@ -219,7 +223,8 @@ final class Walker {
         if role == "select", value.isEmpty { role = "menu" }                  // a button that opens a menu, not a list with a choice
         if n.subrole == "AXSecureTextField" { role = "password"; value = "" }
         if role == "slider" || role == "stepper" { value = Walker.clean(AX.str(n.el, kAXValueDescriptionAttribute)); if value.isEmpty { value = number.map { "\($0)" } ?? "" } }
-        if role == "date" { value = Walker.clean(Screen.dateText(n.value)) }
+        if role == "date" { value = Walker.clean(Screen.dateText(n.el, n.value)) }
+        if role == "textarea", label.isEmpty, !value.isEmpty, !AX.settable(n.el, kAXValueAttribute) { role = "text" }      // what a browser dialog says
         if role == "busy" {                                                   // a spinner; a bar that says how far it is isn't one
             if (number?.doubleValue ?? 0) > 0 { role = "text"; label += (label.isEmpty ? "" : " ") + "\(number!)" } else { busy = true; if label.isEmpty { label = "loading" } }
         } else if role == "text", value.count < 24, value.lowercased().hasPrefix("loading") || value.hasPrefix("جاري التحميل") || value.hasPrefix("يتم التحميل") { busy = true }
@@ -228,7 +233,7 @@ final class Walker {
         if n.role == "AXButton", let own = Screen.windowButtons[n.subrole] { label = own }
         // icon-only web buttons: name them from the icon's CSS classes (lucide-zoom-in, fa-plus, …)
         if label.isEmpty, ["btn", "link", "menu", "check"].contains(role) {
-            label = "icon" + ((Screen.iconName(n.el) ?? Screen.learnedName(pid, CGPoint(x: r.midX, y: r.midY))).map { ":" + $0 } ?? "")
+            label = "icon" + ((Screen.iconName(n.el) ?? Screen.learnedName(pid, n.el, page?.url, CGPoint(x: r.midX, y: r.midY))).map { ":" + $0 } ?? "")
         }
         // photos without alt text still matter (documents, galleries): keep the big ones
         if label.isEmpty, ["text", "img", "row", "cell", "h", "mitem"].contains(role), !(role == "img" && r.width >= 48 && r.height >= 48) { return nil }
@@ -264,6 +269,9 @@ final class Walker {
         }
         if it.role == "text", it.label.count > 2, items.suffix(3).contains(where: {
             $0.label.count > it.label.count && $0.label.contains(it.label) && $0.rect.insetBy(dx: -3, dy: -3).contains(it.rect) }) { return }
+        // a button inside a button of the same size is the same button (Safari's toolbar has three on top of each other)
+        if !passive, let o = items.last, !Screen.passive.contains(o.role), let box = chains.last?.last, chain.contains(box),
+           hypot(o.center.x - it.center.x, o.center.y - it.center.y) < 5, abs(o.rect.width - it.rect.width) < 12, !Screen.fields.contains(it.role) { return }
         links[items.count] = link
         items.append(it); chains.append(chain)
         if isFocused { focusedId = items.count }
@@ -393,17 +401,18 @@ enum Screen {
     static let fields: Set<String> = ["input", "textarea", "search", "combo", "select", "slider", "stepper", "date", "password"]   // they hold a value
     static let passive: Set<String> = ["text", "img", "h", "row", "cell", "busy"]
     static let maxItems = 320
-    /// Unnamed icons whose effect we saw (zoom in / zoom out), per app and position; shown as their name next time.
-    static var learned: [(pid: pid_t, at: CGPoint, name: String)] = []
-    static let learnedLock = NSLock()
-    static func learn(_ app: NSRunningApplication, at p: CGPoint, name: String) {
+    /// Unnamed icons whose effect we saw, or that were recognised on a picture: shown with that name from then on. It is the
+    /// same icon when it is the same element, or sits at the same place of the same page.
+    private static var learned: [(pid: pid_t, el: AXUIElement, url: String?, at: CGPoint, name: String)] = []
+    private static let learnedLock = NSLock()
+    static func learn(_ it: Item, in m: ScreenMap, name: String) {
+        let name = String(name.lowercased().replacingOccurrences(of: "\"", with: "").prefix(24))
         learnedLock.lock(); defer { learnedLock.unlock() }
-        learned.removeAll { $0.pid == app.processIdentifier && hypot($0.at.x - p.x, $0.at.y - p.y) < 12 }
-        learned.append((app.processIdentifier, p, name)); if learned.count > 40 { learned.removeFirst() }
+        learned.append((m.app.processIdentifier, it.el, m.url, it.center, name)); if learned.count > 60 { learned.removeFirst() }
     }
-    static func learnedName(_ pid: pid_t, _ p: CGPoint) -> String? {
+    static func learnedName(_ pid: pid_t, _ e: AXUIElement, _ url: String?, _ p: CGPoint) -> String? {
         learnedLock.lock(); defer { learnedLock.unlock() }
-        return learned.last { $0.pid == pid && hypot($0.at.x - p.x, $0.at.y - p.y) < 12 }?.name
+        return learned.last { $0.pid == pid && (CFEqual($0.el, e) || $0.url == url && hypot($0.at.x - p.x, $0.at.y - p.y) < 12) }?.name
     }
 
     /// What is on screen now. The first look at a page can come back empty: WebKit builds its accessibility tree only
@@ -436,9 +445,9 @@ enum Screen {
             tree.walk(win, clip: screens)
             // sheets, popovers and menus that live in their own windows (e.g. open popup menus)
             for w in windows where !CFEqual(w, win) && AX.str(w, kAXSubroleAttribute) != "AXStandardWindow" { tree.walk(w, clip: screens) }
-            if let page = tree.page, let u = AX.attr(page.el, "AXURL") as? URL {
-                url = u.absoluteString
-                header += " url=\(u.absoluteString.prefix(150))"
+            if let page = tree.page, let u = page.url {
+                url = u
+                header += " url=\(u.prefix(150))"
                 if tree.busy || (AX.attr(page.el, "AXLoaded") as? Bool) == false { header += " (still loading)" }
             }
         }
@@ -485,10 +494,13 @@ enum Screen {
         return now
     }
 
-    /// What a date field holds, written the way type_text takes it.
-    static func dateText(_ v: AnyObject?) -> String {
+    static func isWeb(_ e: AXUIElement) -> Bool { AX.attr(e, "AXDOMClassList") != nil }
+    /// What a date field holds, written the way type_text takes it. Web pages have no time zone: what they show is the UTC time.
+    static func dateText(_ e: AXUIElement, _ v: AnyObject?) -> String {
         guard let d = v as? Date else { return v as? String ?? "" }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let t = d.timeIntervalSince1970, web = isWeb(e)
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = web ? TimeZone(identifier: "UTC") : .current
+        f.dateFormat = web && abs(t) < 86400 ? "HH:mm" : web && t.truncatingRemainder(dividingBy: 86400) == 0 ? "yyyy-MM-dd" : "yyyy-MM-dd HH:mm"
         return f.string(from: d)
     }
 

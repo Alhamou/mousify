@@ -4,8 +4,12 @@ Mousify sends it the same generateContent requests a real model gets, and it ans
 knows what Mousify tells it: an element that is not in the SCREEN text can't be clicked. So when a scenario fails here, the
 eyes (ScreenMap) or the hands (Actions) are to blame, not the understanding.
 """
+import base64
 import json
+import os
 import re
+import subprocess
+import tempfile
 
 LINE = re.compile(r'^(\d+) (\S+) "([^"]*)"(?: = "([^"]*)")?(?: in "([^"]*)")?((?: \[[^\]]*\])*)(?: @(-?\d+),(-?\d+))?$')
 PASSIVE = {"text", "h", "img", "row", "cell"}
@@ -13,6 +17,22 @@ PASSIVE = {"text", "h", "img", "row", "cell"}
 
 class Lost(Exception):
     """The next step can't be done with what is on screen."""
+
+
+def pixels(jpeg):
+    """A picture as rows of (r, g, b), without an imaging library: macOS turns it into a plain bitmap first."""
+    with tempfile.TemporaryDirectory() as d:
+        a, b = os.path.join(d, "a.jpg"), os.path.join(d, "b.bmp")
+        with open(a, "wb") as f:
+            f.write(jpeg)
+        subprocess.run(["sips", "-s", "format", "bmp", a, "--out", b], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with open(b, "rb") as f:
+            raw = f.read()
+    num = lambda at, n: int.from_bytes(raw[at:at + n], "little", signed=True)
+    start, w, h, size = num(10, 4), num(18, 4), num(22, 4), num(28, 2) // 8
+    line = (w * size + 3) // 4 * 4
+    rows = [[tuple(raw[start + y * line + x * size + k] for k in (2, 1, 0)) for x in range(w)] for y in range(abs(h))]
+    return rows if h < 0 else rows[::-1]
 
 
 def norm(s): return re.sub(r"\s+", " ", s or "").strip().lower()
@@ -29,6 +49,7 @@ class Script:
         self.s = scenario
         self.players = {}                 # command number -> generator
         self.screen, self.page, self.items, self.away = "", "", [], ""
+        self.picture = None               # the last picture it was given
         self.trouble = None               # why the script could not go on
         self.requests = []                # (what the model saw, what it should do): replayed against real models
         self.tools = {}
@@ -65,6 +86,8 @@ class Script:
                     spoken = text.rsplit("): ", 1)[-1].strip()
                 if "functionResponse" in part:
                     given = part["functionResponse"].get("response", {})
+                    for p in part["functionResponse"].get("parts", []):
+                        self.picture = base64.b64decode(p["inlineData"]["data"])
         if str(given.get("screen", "")).startswith("SCREEN"):
             self.look(given["screen"])
         return (self.s.say.index(spoken) if spoken in self.s.say else 0), given
@@ -91,7 +114,7 @@ class Script:
             raise Lost(f"{name} {args.get('label', args.get('text', ''))}: {given.get('error', 'was not refused')}")
         return given
 
-    def spot(self, on, near=None, role=None):
+    def spot(self, on, near=None, role=None, n=1):
         """The element a careful person would pick, or None when it is not on screen."""
         if isinstance(on, int):                                 # the n-th icon without a name (after the text `near`)
             home = next((it.id for it in self.items if norm(near) in norm(it.label)), None) if near else 0
@@ -117,12 +140,12 @@ class Script:
             h = home[0]                                       # same row first, then the next one in reading order
             row = [it for it in found if abs(it.y - h.y) < 16] or [it for it in found if it.id > h.id and it.y - h.y < 120]
             return min(row, key=lambda it: (abs(it.x - h.x) if abs(it.y - h.y) < 16 else 0, it.id)) if row else None
-        return found[0]
+        return found[n - 1] if len(found) >= n else None
 
-    def find(self, on, near=None, role=None):
+    def find(self, on, near=None, role=None, n=1):
         """Not in view: go to the text, wait for a late page, scroll on. That is what a person would try, too."""
         for way in ("scroll_to", "wait", "bottom", "scroll_to", "wait", "bottom", "scroll_to", None):
-            it = self.spot(on, near, role)
+            it = self.spot(on, near, role, n)
             if it:
                 return it
             if way == "scroll_to":
@@ -143,8 +166,37 @@ class Script:
             near = {"near": st["near"]} if st.get("near") else {}               # known to be further down: no need to scroll first
             yield from self.call("click", {"label": st["on"], **near, **more})
             return
-        it = yield from self.find(st["on"], st.get("near"), st.get("role"))
+        it = yield from self.find(st["on"], st.get("near"), st.get("role"), st.get("n", 1))
         yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more})
+
+    def do_look(self, st):
+        """A picture of everything without a name, or of the whole page; what is written on it must be readable, too."""
+        self.picture = None
+        given = yield from self.call("look", {"page": True} if st["page"] else {})
+        if not self.picture:
+            raise Lost("look brought no picture")
+        if st["reads"] and "words" in given and not re.search(st["reads"], given["words"]):
+            raise Lost(f"the words on the picture miss /{st['reads']}/: {given['words'][:200]}")
+
+    def do_point(self, st):
+        """Clicks the n-th patch of a colour on the picture, from left to right."""
+        rows, want = pixels(self.picture), st["colour"]
+        left = {(x, y) for y, row in enumerate(rows) for x, p in enumerate(row) if max(abs(a - b) for a, b in zip(p, want)) < 45}
+        patches = []
+        while left:
+            todo, patch = [left.pop()], []
+            while todo:
+                x, y = todo.pop()
+                patch.append((x, y))
+                near = {(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} & left
+                left -= near
+                todo += near
+            if len(patch) >= 40:
+                patches.append((sum(x for x, _ in patch) / len(patch), sum(y for _, y in patch) / len(patch)))
+        if len(patches) < st["n"]:
+            raise Lost(f"only {len(patches)} patches of that colour on the picture")
+        x, y = sorted(patches)[st["n"] - 1]
+        yield from self.call("click", {"x": round(1000 * x / len(rows[0])), "y": round(1000 * y / len(rows)), "label": st["name"]})
 
     def do_fill(self, st):
         it = yield from self.find(st["on"], st.get("near"))

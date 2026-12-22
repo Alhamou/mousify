@@ -20,7 +20,9 @@ final class UIModel: ObservableObject {
     @Published var engine: Engine = Engine.current
     @Published var lang: Lang = Lang.current
     @Published var browser: Browser.App? = Browser.current
+    @Published var pictures = Look.wanted
     var onEngine: ((Engine) -> Void)?
+    var onPictures: ((Bool) -> Void)?
     var onDrag: ((Bool) -> Void)?             // true while the user drags the panel, false when they let go
     @Published var device = ""
     @Published var approval: Approval?
@@ -148,6 +150,9 @@ struct PanelView: View {
                     }
                 }
             }
+            Section(L("Pictures", "الصور")) {
+                Button { m.onPictures?(!m.pictures) } label: { Label("\(Look.title) — \(Look.detail)", systemImage: m.pictures ? "checkmark" : "eye") }
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: m.mode.symbol).font(.system(size: 13, weight: .semibold))
@@ -157,7 +162,7 @@ struct PanelView: View {
             .foregroundStyle(modeColor)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(L("Safety mode and engine", "وضع الأمان والمحرك"))
+        .help(L("Safety mode, engine and pictures", "وضع الأمان والمحرك والصور"))
     }
     /// The browser websites open in: its own icon, so one look tells which one it is.
     private var browserMenu: some View {
