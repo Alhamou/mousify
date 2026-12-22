@@ -10,6 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arg
 try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+app.finishLaunching()
 if let icon = NSImage(contentsOfFile: "assets/Mousify.icns") { app.applicationIconImage = icon }
 UserDefaults.standard.set("en", forKey: "lang")
 
@@ -21,14 +22,18 @@ func window<V: View>(_ v: V, _ size: NSSize, dark: Bool) -> NSWindow {
     return w
 }
 func save(_ w: NSWindow, _ name: String, jpeg: Bool = false) {
-    guard let v = w.contentView, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * 2, pixelsHigh: Int(v.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
+    let k = jpeg ? 1 : 2                         // a film needs speed more than detail
+    guard let v = w.contentView, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(v.bounds.width) * k, pixelsHigh: Int(v.bounds.height) * k, bitsPerSample: 8, samplesPerPixel: 4,
                                                                 hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
     rep.size = v.bounds.size
     v.cacheDisplay(in: v.bounds, to: rep)
     let data = jpeg ? rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) : rep.representation(using: .png, properties: [:])
     try? data?.write(to: out.appendingPathComponent(name + (jpeg ? ".jpg" : ".png")))
 }
-func wait(_ s: Double) { RunLoop.main.run(until: Date().addingTimeInterval(s)) }
+func wait(_ s: Double) {          // hands on the events, too, or nothing would notice the pointer
+    let end = Date().addingTimeInterval(s)
+    repeat { if let e = app.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { app.sendEvent(e) } } while Date() < end
+}
 
 /// The widget over something like a desktop, so the edges and the shadow can be judged.
 struct Desk: View {

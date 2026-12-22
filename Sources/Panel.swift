@@ -348,12 +348,16 @@ struct PanelView: View {
 
     private var field: some View {
         HStack(spacing: 10) {
-            TextField("", text: $m.typed, prompt: Text(L("What do you need?", "ماذا تريد؟")).foregroundColor(.white.opacity(0.7)))
+            TextField("", text: $m.typed)
                 .textFieldStyle(.plain)
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.leading)
                 .focused($fieldFocused)
+                .background(alignment: .leading) {      // a prompt of its own: macOS draws the usual one too dark to read here
+                    if m.typed.isEmpty { Text(L("What do you need?", "ماذا تريد؟")).font(.system(size: 18, weight: .medium)).foregroundStyle(.white.opacity(0.55)) }
+                }
+                .accessibilityLabel(L("What do you need?", "ماذا تريد؟"))
                 .onSubmit(submit)
                 .onExitCommand { m.typing = false; m.onTypingChanged?(false) }
             Button(action: submit) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)) }
@@ -475,11 +479,10 @@ final class PanelHost: NSHostingView<PanelView> {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let area { removeTrackingArea(area) }
-        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: Watcher(self), userInfo: nil)
+        let a = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: watcher, userInfo: nil)
         addTrackingArea(a); area = a
-        watcher = a.owner as? Watcher
     }
-    private var watcher: Watcher?                 // a tracking area doesn't keep its owner
+    private lazy var watcher = Watcher(self)      // kept here: a tracking area doesn't keep its owner
     /// Its own object, so that the events SwiftUI tracks for itself don't get mixed up with this.
     private final class Watcher: NSObject {
         weak var host: PanelHost?
