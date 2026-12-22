@@ -68,15 +68,22 @@ enum Files {
         }
         if let t = topic, same(t.lastPathComponent, text) { return (t, "") }
         // one place after the other: macOS asks the user before an app may look into each of them
-        var close: [URL] = []
+        var close: [URL] = [], seen: [URL] = []
         for base in ["Documents", "Desktop", "Downloads", ""] {
             let all = folders(in: base.isEmpty ? home : home.appendingPathComponent(base, isDirectory: true))
             if let it = all.first(where: { same($0.lastPathComponent, text) }) { return (it, "") }
+            seen += all.filter { allowed($0) && !(base.isEmpty && place($0.lastPathComponent) != nil) }
             close += all.filter { allowed($0) && Names.alike($0.lastPathComponent, text) }
         }
         if close.count == 1 { return (close[0], "") }
-        return (nil, close.isEmpty ? "there is no folder called «\(text)» in Documents, on the Desktop, in Downloads or in the home folder. make_folder makes one"
+        return (nil, close.isEmpty ? "there is no folder called «\(text)» in Documents, on the Desktop, in Downloads or in the home folder." + others(seen)
             : "several folders fit «\(text)»: \(close.prefix(4).map(short).joined(separator: ", ")). Ask which one, or give the whole path")
+    }
+    /// What there is instead. The user says «السفر» and the folder is called Travel: without this a second one gets made.
+    private static func others(_ all: [URL]) -> String {
+        let new = "make_folder makes one, but only when the user wants a new folder"
+        if all.isEmpty { return " " + new }
+        return " There are: \(all.sorted { added($0) > added($1) }.prefix(20).map { "«\(short($0))»" }.joined(separator: ", ")). A name can be in another language: when one of them means the same, use it. Else ask; " + new
     }
     private static func same(_ a: String, _ b: String) -> Bool { Names.bare(a) == Names.bare(b) }
     private static func folders(in url: URL) -> [URL] {

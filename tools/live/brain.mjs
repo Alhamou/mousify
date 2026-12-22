@@ -419,6 +419,7 @@ class World {
       return !s ? d.topic || 'Desktop' : d.dirs.find(x => bare(x) === bare(s)) || d.dirs.find(x => bare(x.split('/').at(-1)) === bare(s)) || d.dirs.find(x => alike(x.split('/').at(-1), s));
     };
     const send = how => { d.sent = `${how}: ${d.kept.join(', ')}`; return how === 'copy' ? 'copied to the clipboard; paste with cmd+v' : "opened AirDrop with it. The user picks the receiver there, you can't"; };
+    const others = () => { const all = d.dirs.filter(x => x.includes('/')), make = 'make_folder makes one, but only when the user wants a new folder'; return all.length ? ` There are: ${all.slice(0, 20).map(x => `«${x}»`).join(', ')}. A name can be in another language: when one of them means the same, use it. Else ask; ${make}` : ` ${make}`; };
     if (name === 'make_folder') {
       const base = where(a.in || 'Documents'); if (!base) return [{ error: `there is no folder called «${a.in}». make_folder makes one` }, 0];
       const dir = `${base}/${a.name}`, old = d.dirs.includes(dir); if (!old) d.dirs.push(dir); d.topic = dir; return [{ result: `${old ? 'chose' : 'made'} the folder «${dir}». What is saved from now on goes there${told}` }, 0];
@@ -428,7 +429,7 @@ class World {
       return d.kept.length ? [{ result: send(a.how || 'airdrop') }, 0] : [{ error: 'there is nothing saved a moment ago: say which files' }, 0];
     }
     if (/^\/|\/\.|^~\/(\.|Library)/.test(a.folder || '')) return [{ error: `«${a.folder}» is outside the user's own folders` }, 0];
-    const dir = where(a.folder); if (!dir) return [{ error: `there is no folder called «${a.folder}» in Documents, on the Desktop, in Downloads or in the home folder. make_folder makes one` }, 0];
+    const dir = where(a.folder); if (!dir) return [{ error: `there is no folder called «${a.folder}» in Documents, on the Desktop, in Downloads or in the home folder.${others()}` }, 0];
     if (name === 'put_files') {
       const names = [a.files || []].flat(); let found = names.length || a.since ? [] : [...d.kept];
       for (const n of names.length ? names : a.since ? ['*'] : []) {

@@ -442,7 +442,8 @@ SCENARIOS = [
     S("file-subsection", "/article.html", "take a screenshot of the part for students", [raw("screenshot", part="For students", finish=True)], {"disk.shots": [["students"]]}),
     S("file-long", "/article.html", "خدلي سكرين شوت للقصة الطويلة كلها", [raw("screenshot", part="A long story", finish=True)], {"disk.shots": [STORY]}),
     S("file-range", "/article.html", "التقط صورة للشاشة من فقرة الإيجار إلى فقرة الأوراق المطلوبة",
-      [raw("screenshot", part="A flat with two rooms", to="within two weeks"), done()], {"disk.shots": [["rent", "deposit", "papers"]]}),
+      [raw("screenshot", part="A flat with two rooms", to="within two weeks"), done()],
+      {"disk.shots": lambda v: v in ([["rent", "deposit", "papers"]], [["rent", "deposit", "papers", "students"]])}),      # the paragraph, or all of its section
     S("file-fusha", "/article.html", "التقط صورة للفقرة التي تتحدث عن الحساب في البنك واحفظها في المستندات",
       [raw("screenshot", part="افتح حسابا في البنك", folder="المستندات", finish=True)], {"disk.shots": [["bank"]], "disk.files": files(r"^Documents/.+\.png$")}),
     S("file-copied-whole", "/article.html", "خدلي سكرين شوت لفقرة الطلاب",
@@ -464,7 +465,7 @@ SCENARIOS = [
       {"disk.files": files(r"^Documents/برلين/Screenshot 1\.png$", r"^Documents/برلين/Screenshot 2\.png$", r"^Desktop/notes\.txt$", gone=[r"^Desktop/Screenshot"])},
       disk=("Desktop/Screenshot 1.png", "Desktop/Screenshot 2.png", "Desktop/notes.txt"), approve=True),
     S("file-copy", "/article.html", "انسخ العقد على مجلد السفر، بس خلي الأصل محلو",
-      [raw("open_app", name="Finder", refuse=True), raw("screenshot", whole="screen", refuse=True), raw("put_files", folder="Travel", files=["العقد"], copy=True, refuse=True), raw("put_files", folder="Travel", files=["contract"], copy=True, finish=True)], {"disk.files": files(r"^Documents/Travel/contract\.pdf$", r"^Downloads/contract\.pdf$")},
+      [raw("open_app", name="Finder", refuse=True), raw("screenshot", whole="screen", refuse=True), raw("put_files", folder="السفر", files=["contract"], copy=True, refuse=True), raw("put_files", folder="Travel", files=["العقد"], copy=True, refuse=True), raw("put_files", folder="Travel", files=["contract"], copy=True, finish=True)], {"disk.files": files(r"^Documents/Travel/contract\.pdf$", r"^Downloads/contract\.pdf$")},
       disk=("Downloads/contract.pdf", "Documents/Travel/ticket.pdf")),
     S("file-which", "/article.html", "انقل العقد على مجلد السفر",
       [ask("لم أجد ملف العقد", refuse=True), raw("put_files", folder="Travel", files=["contract"], refuse=True), ask("أي عقد: contract Berlin أو contract Rome؟")], {"disk.files": files(r"^Downloads/contract Berlin", r"^Downloads/contract Rome")},
