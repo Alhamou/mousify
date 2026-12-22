@@ -94,6 +94,18 @@ enum AX {
     static func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
     static func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute) ?? "" }
 
+    /// What is in the place of `e` now. Pages that draw themselves again put a new element there, and the old one keeps its old value for ever.
+    static func inPlace(of e: AXUIElement, role: String, _ p: CGPoint) -> AXUIElement {
+        var pid: pid_t = 0, hit: AXUIElement?
+        guard AXUIElementGetPid(e, &pid) == .success, AXUIElementCopyElementAtPosition(AXUIElementCreateApplication(pid), Float(p.x), Float(p.y), &hit) == .success else { return e }
+        for _ in 0..<4 {
+            guard let h = hit else { break }
+            if self.role(h) == role { return h }
+            hit = attr(h, kAXParentAttribute).map { $0 as! AXUIElement }
+        }
+        return e
+    }
+
     static func appElement(_ app: NSRunningApplication) -> AXUIElement {
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(ax, 0.6)

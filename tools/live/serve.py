@@ -7,6 +7,7 @@ test is scored on the outcome and not on what the model says it did.
 """
 import json
 import os
+import socketserver
 import sys
 import threading
 import time
@@ -107,9 +108,16 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"ok": True})
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):                                             # without looking up this Mac's name: macOS would ask for the local network
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
 def start(port=8765, lab=lab):
-    server = ThreadingHTTPServer(("127.0.0.1", port), type("Handler", (Handler,), {"lab": lab}))
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", port), type("Handler", (Handler,), {"lab": lab}))
     server.handle_error = lambda *_: None                              # a page that is left mid-request is normal here
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server

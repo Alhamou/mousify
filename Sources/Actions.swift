@@ -200,7 +200,8 @@ enum Actions {
     /// Picks an option of a list by its name: opens the list and presses the item, as a hand would.
     private static func choose(_ want: String, in it: Item) -> Typed {
         func low(_ s: String) -> String { s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        func now() -> String { shown(it.el).isEmpty ? AX.str(it.el, kAXTitleAttribute) ?? "" : shown(it.el) }
+        let role = AX.role(it.el)
+        func now() -> String { let e = AX.inPlace(of: it.el, role: role, it.center); return shown(e).isEmpty ? AX.str(e, kAXTitleAttribute) ?? "" : shown(e) }
         if low(now()) == low(want) { return ("“\(now())” was chosen already", nil, nil) }
         guard axPress(it.el) else { return ("", nil, "this list does not open: click it") }
         var options: [(el: AXUIElement, name: String)] = []
@@ -246,18 +247,34 @@ enum Actions {
     }
 
     /// Something that goes up and down step by step: a slider, or one part of a date (its month, its year).
-    private struct Dial {
-        let el: AXUIElement
+    private final class Dial {
+        private(set) var el: AXUIElement
+        private let role: String, place: CGPoint
+        private var redrawn = false                         // every change makes a new one, so the steps go one by one
+
+        init(_ el: AXUIElement) {
+            let r = AX.frame(el) ?? .zero
+            self.el = el; role = AX.role(el); place = CGPoint(x: r.midX, y: r.midY)
+        }
         var value: Double? {
             let v = AX.attr(el, kAXValueAttribute)
             return (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         }
         func step(_ up: Bool) { AXUIElementPerformAction(el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) }
+        /// Goes on with what is in this place now.
+        func follow() {
+            let e = AX.inPlace(of: el, role: role, place)
+            if !CFEqual(e, el) { el = e; redrawn = true }
+        }
 
         /// The value once it is another one than `v`: Safari tells it a moment late. The same `v` when nothing moves.
-        func moved(from v: Double?, within seconds: TimeInterval = 0.45) -> Double? {
-            let end = Date().addingTimeInterval(seconds)
-            repeat { usleep(25_000); if let n = value, n != v { return n } } while Date() < end
+        func moved(from v: Double?, within seconds: TimeInterval = 0.6) -> Double? {
+            let end = Date().addingTimeInterval(seconds); var n = 0
+            repeat {
+                usleep(25_000); n += 1
+                if n % 3 == 0 { follow() }
+                if let now = value, now != v { return now }
+            } while Date() < end
             return v
         }
 
@@ -265,8 +282,10 @@ enum Actions {
         /// Returns where it ended, `v` when it doesn't move this way.
         func walk(from v: Double?, to goal: Double, by step: (Bool) -> Void, far: (() -> Void)? = nil) -> Double? {
             func go(_ n: Int, up: Bool, from old: Double?) -> Double? {
+                var now = old
+                if redrawn { for _ in 0..<n { step(up); let next = moved(from: now); if next == now { break }; now = next }; return now }
                 for _ in 0..<n { step(up); usleep(12_000) }
-                var now = moved(from: old)
+                now = moved(from: old)
                 for _ in 0..<12 { let next = moved(from: now, within: 0.12); if next == now { break }; now = next }
                 return now
             }
@@ -274,14 +293,14 @@ enum Actions {
             let size = v.map { abs(now - $0) } ?? 1
             for _ in 0..<3 where abs(now - goal) > size / 2 {
                 let n = Int((abs(now - goal) / size).rounded())
-                if n > 40, let far { far(); now = moved(from: now) ?? now } else { now = go(n, up: now < goal, from: now) ?? now }
+                if n > (redrawn ? 6 : 40), let far { far(); now = moved(from: now) ?? now } else { now = go(n, up: now < goal, from: now) ?? now }
             }
             return now
         }
     }
 
     private static func slide(_ text: String, _ it: Item) -> Typed {
-        let dial = Dial(el: it.el)
+        let dial = Dial(it.el)
         func number(_ k: String) -> Double? { (AX.attr(it.el, k) as? NSNumber)?.doubleValue }
         guard let start = dial.value else { return ("", nil, "this slider doesn't tell its value: drag it, or click it and use the arrow keys") }
         let lo = number(kAXMinValueAttribute) ?? 0, hi = number(kAXMaxValueAttribute) ?? 100
@@ -294,11 +313,11 @@ enum Actions {
             let before = v
             v = dial.walk(from: v, to: goal, by: dial.step, far: far) ?? v
             if v == before {
-                AXUIElementSetAttributeValue(it.el, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000)
+                AXUIElementSetAttributeValue(dial.el, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000)
                 v = dial.walk(from: v, to: goal, by: { up in _ = press(up ? "right" : "left") }, far: far) ?? v
             }
         }
-        let says = AX.str(it.el, kAXValueDescriptionAttribute) ?? short(v)
+        let says = AX.str(dial.el, kAXValueDescriptionAttribute) ?? short(v)
         if v == start, !close(v) { return ("", nil, "the slider stays at \(says)") }
         return ("set \(it.role) \"\(it.label)\" to \(says)", close(v) ? nil : says, nil)
     }
@@ -313,7 +332,8 @@ enum Actions {
             read.dateFormat = format; want = read.date(from: text); template = t
         }
         guard let want else { return ("", nil, "write a date as YYYY-MM-DD and a time as HH:MM") }
-        func now() -> String { Screen.dateText(it.el, AX.attr(it.el, kAXValueAttribute)) }
+        let field = Dial(it.el)
+        func now() -> String { field.follow(); return Screen.dateText(field.el, AX.attr(field.el, kAXValueAttribute)) }
         func there() -> Bool { let s = now(); return s == text || s.hasPrefix(text + " ") || s.hasSuffix(" " + text) }
         let before = now()
         if there() { return ("it shows \(text) already", nil, nil) }
@@ -335,15 +355,15 @@ enum Actions {
                                                       ("h", ["hour", "stunde", "ساع"]), ("m", ["minute", "دقي"]), ("a", ["am/pm", "صباح", "ص/م"])]
                 return known.first { $0.1.contains { name.contains($0) } }?.0 ?? (parts.count == order.count ? order[i] : nil)
             }
-            let named = parts.indices.compactMap { i in letter(i).map { (parts[i], $0) } }
+            let named = parts.indices.compactMap { i in letter(i).map { (Dial(parts[i]), $0) } }
             for k in Array("yMdHhm") {                                                               // the year first: it decides whether the day exists
-                guard let part = named.first(where: { $0.1 == k })?.0, let goal = goals[k] ?? nil else { continue }
-                let dial = Dial(el: part)
+                guard let dial = named.first(where: { $0.1 == k })?.0, let goal = goals[k] ?? nil else { continue }
+                dial.follow()
                 if let v = dial.value, Int(v) == goal { continue }
                 _ = dial.walk(from: dial.value, to: Double(goal), by: dial.step)
             }
-            if let part = named.first(where: { $0.1 == "a" })?.0, let v = AX.str(part, kAXValueAttribute)?.lowercased() {
-                if (v.contains("p") || v.contains("م")) != (hour >= 12) { Dial(el: part).step(true) }
+            if let part = named.first(where: { $0.1 == "a" })?.0, let v = AX.str(part.el, kAXValueAttribute)?.lowercased() {
+                if (v.contains("p") || v.contains("م")) != (hour >= 12) { part.step(true) }
             }
             for _ in 0..<8 where !parts.isEmpty && !there() { usleep(50_000) }
         }

@@ -136,22 +136,16 @@ struct PanelView: View {
         Menu {
             Section(L("Safety mode", "وضع الأمان")) {
                 ForEach(SafetyMode.allCases, id: \.rawValue) { mode in
-                    Button {
-                        m.mode = mode; SafetyMode.current = mode
-                    } label: {
-                        Label("\(mode.title) — \(mode.detail)", systemImage: mode == m.mode ? "checkmark" : mode.symbol)
-                    }
+                    choice(mode == m.mode, "\(mode.title) — \(mode.detail)", Image(systemName: mode.symbol)) { m.mode = mode; SafetyMode.current = mode }
                 }
             }
             Section(L("Engine", "المحرك")) {
                 ForEach(Engine.allCases, id: \.rawValue) { e in
-                    Button { m.onEngine?(e) } label: {
-                        Label("\(e.title) — \(e.detail)", systemImage: e == m.engine ? "checkmark" : e.symbol)
-                    }
+                    choice(e == m.engine, "\(e.title) — \(e.detail)", Image(systemName: e.symbol)) { m.onEngine?(e) }
                 }
             }
             Section(L("Pictures", "الصور")) {
-                Button { m.onPictures?(!m.pictures) } label: { Label("\(Look.title) — \(Look.detail)", systemImage: m.pictures ? "checkmark" : "eye") }
+                choice(m.pictures, "\(Look.title) — \(Look.detail)", Image(systemName: "eye")) { m.onPictures?(!m.pictures) }
             }
         } label: {
             HStack(spacing: 4) {
@@ -169,9 +163,7 @@ struct PanelView: View {
         Menu {
             Section(L("Open websites in", "افتح المواقع بـ")) {
                 ForEach(Browser.installed, id: \.id) { b in
-                    Button { m.browser = b; Browser.choose(b) } label: {
-                        Label(b.name, systemImage: b == m.browser ? "checkmark" : "globe")
-                    }
+                    choice(b == m.browser, b.name, Image(nsImage: b.icon)) { m.browser = b; Browser.choose(b) }
                 }
             }
         } label: {
@@ -179,6 +171,10 @@ struct PanelView: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .help(L("Default browser: ", "المتصفح الافتراضي: ") + (m.browser?.name ?? "-"))
+    }
+    /// An entry of a menu that has a tick when it is the chosen one.
+    private func choice(_ on: Bool, _ title: String, _ icon: Image, _ choose: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { _ in choose() })) { Label { Text(title) } icon: { icon } }
     }
     private var modeColor: Color {
         switch m.mode {
@@ -364,6 +360,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.contentView = host
+        panel.appearance = NSAppearance(named: .darkAqua)          // it is always dark: on a light Mac its menu buttons would be black on black
         super.init()
         model.onDrag = { [weak self] dragging in self?.drag(dragging) }
         panel.delegate = self

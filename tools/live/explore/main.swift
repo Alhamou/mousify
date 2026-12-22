@@ -1,4 +1,4 @@
-// TEMPORARY: what the small pictures look like in the real Safari, and the two new switches. Compiled with the app's own sources.
+// TEMPORARY: what the panel, its menus and the menu bar item look like. Compiled with the app's own sources.
 import AppKit
 import ApplicationServices
 
@@ -33,23 +33,7 @@ func screen(_ name: String, _ r: CGRect) {
 }
 
 DispatchQueue.global().async {
-    print("::group::pictures"); print("may take pictures:", CGPreflightScreenCaptureAccess())
-    for (n, k) in ["viewer", "feed", "chart", "receipt", "servers", "swatches", "seats", "map", "album"].enumerated() {
-        section("picture \(k)")
-        sh("open -a Safari '\(base)/pictures.html?only=\(k)&run=\(n + 1)'"); nap(n == 0 ? 5 : 1.8)
-        guard let app = safari() else { print("no Safari"); continue }
-        let m = Screen.build(app)
-        print(m.text.split(separator: "\n").filter { !$0.contains("mbar") }.prefix(40).joined(separator: "\n"))
-        for page in [false, true] {
-            let t = Date(); let (p, why) = Look.take(nil, page: page, of: m)
-            guard let p else { print("page \(page): \(why)"); continue }
-            let ms = Int(Date().timeIntervalSince(t) * 1000), t2 = Date(), words = p.words
-            print("page \(page): \(p.about), \(p.jpeg.count) bytes in \(ms) ms; read in \(Int(Date().timeIntervalSince(t2) * 1000)) ms: \(words.replacingOccurrences(of: "\n", with: " ⏎ "))")
-            shot("\(k)-\(page ? "page" : "sheet")", p.jpeg)
-            let t3 = Date(); let same = Look.again(p, app); print("again: \(same.map { $0.looksLike(p) ? "looks the same" : "looks different" } ?? "nothing") in \(Int(Date().timeIntervalSince(t3) * 1000)) ms")
-        }
-    }
-
+    print("::group::start"); sh("open -a Safari '\(base)/shop.html?run=1'"); nap(4)
     section("the panel and the menu bar")
     let bin = CommandLine.arguments.dropFirst().first ?? ""
     for lang in ["en", "ar"] {
