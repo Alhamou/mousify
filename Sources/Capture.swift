@@ -109,13 +109,15 @@ enum Capture {
         if first.count > 1, blocks[from].text != start || Set(first.map { blocks[$0].level }).count == 1 {
             return (nil, "\(first.count) parts of this page have «\(text.prefix(60))» in them: " + first.prefix(4).map { "«\(blocks[$0].text.prefix(70))…»" }.joined(separator: ", ") + ". Copy more of the one that is meant, or ask the user")
         }
-        if !stop.isEmpty {
-            last = fits(stop, from: from).first
-            if last == nil { return (nil, "after «\(text.prefix(40))» nothing says «\(to.prefix(60))». Copy the last words exactly, or leave `to` out") }
-        } else if last == nil, blocks[from].level > 0 {      // a heading stands for its section: up to the next one that ranks as high, or the footer
-            let home = blocks[from].marks.last
-            last = (blocks.indices.first { i in i > from && (blocks[i].level > 0 && blocks[i].level <= blocks[from].level || home.map { !blocks[i].marks.contains($0) } ?? false) } ?? blocks.count) - 1
+        /// A heading stands for its section: up to the next one that ranks as high, or the footer.
+        func sectionEnd(_ h: Int) -> Int {
+            let home = blocks[h].marks.last
+            return (blocks.indices.first { i in i > h && (blocks[i].level > 0 && blocks[i].level <= blocks[h].level || home.map { !blocks[i].marks.contains($0) } ?? false) } ?? blocks.count) - 1
         }
+        if !stop.isEmpty {
+            last = fits(stop, from: from).first.map { blocks[$0].level > 0 && blocks[$0].text == stop ? sectionEnd($0) : $0 }
+            if last == nil { return (nil, "after «\(text.prefix(40))» nothing says «\(to.prefix(60))». Copy the last words exactly, or leave `to` out") }
+        } else if last == nil, blocks[from].level > 0 { last = sectionEnd(from) }
         let range = from...max(from, last ?? from), wanted = blocks[range]
         guard let area = union(wanted) else { return (nil, "«\(text.prefix(40))» can't be seen on this page: it may be folded away") }
         // a little air around it, but nothing of its neighbours

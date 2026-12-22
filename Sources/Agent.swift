@@ -100,6 +100,7 @@ final class Agent {
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
     private var lastChanges: (did: [String], at: Date) = ([], .distantPast)      // work: what the request before this one changed
     private var kept: [URL] = []               // work: the files that were saved or moved last («ابعتها», "send it")
+    private var toldUser = false               // work: the app itself has said in this task what was done
     private var filed = ""                     // work: what the last of these calls did, for the working memory
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
@@ -419,7 +420,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; costKnown = false; turns = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
-        request = ""; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
+        request = ""; toldUser = false; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -488,6 +489,7 @@ final class Agent {
         askedModel = nil
         let s = said.trimmingCharacters(in: .whitespacesAndNewlines), talked = !s.isEmpty && !finishedByModel
         let asks = talked && (s.hasSuffix("?") || s.hasSuffix("؟"))
+        if talked, taskActive, toldUser, !asks, !isQuestion { Log.d("  💬 (aloud, not shown) \(s)"); said = ""; endTask("done"); return }      // the user knows already
         if talked {      // instead of calling answer or ask: show it rather than lose it, and keep the session for the reply to a question
             Log.d("  💬 (aloud) \(s)")
             DispatchQueue.main.async { self.ui.show(asks ? .question : .answer, s) }
@@ -763,6 +765,7 @@ final class Agent {
            text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
             return ("wrong language", "The user speaks Arabic. Write it in \(Speech.tongue(request) ?? "Arabic") and call \(c.name) again.")
         }
+        if let why = refuseFiling(c) { return why }
         if ["ask", "answer"].contains(c.name), acted == 0, !callLog.contains("read_page"), Agent.misses(c.args["text"] as? String ?? ""), let m = map {
             let shut = unopened(m)
             if !shut.isEmpty || !away.isEmpty, warned.insert("did not look").inserted {
@@ -813,6 +816,38 @@ final class Agent {
                     "with what you found (say plainly if you could not find it or are not sure), or ask.")
         }
         return nil
+    }
+
+    /// The same for screenshots, folders and files. Each is from a real failure.
+    private func refuseFiling(_ c: LiveSession.Call) -> (tag: String, message: String)? {
+        func said(_ k: String) -> String { (c.args[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        if ["ask", "answer"].contains(c.name) || c.name == "open_app" && said("name").lowercased() == "finder", Agent.aboutFiles(request),
+           !callLog.contains(where: ["put_files", "send_files", "make_folder"].contains), c.name == "open_app" || Agent.misses(said("text")), warned.insert("did not search the files").inserted {
+            return ("did not search the files", "Files and folders of the Mac are not on this screen. put_files and send_files look for them by themselves, in Documents, on the Desktop and in Downloads: call one of them now with the name the user said. " +
+                    "It tells you what is there when nothing fits. Only if the user doesn't mean files on this Mac, or only wants to see a folder, make the same call again.")
+        }
+        if c.name == "make_folder", UIModel.isArabic(request), !UIModel.isArabic(said("name")), !request.lowercased().contains(said("name").lowercased()), warned.insert("another name").inserted {
+            return ("another name", "The user said the name in Arabic. Call it exactly as they said it, in Arabic letters («\(request)»), not «\(said("name"))». Only if they want it in another language, make the same call again.")
+        }
+        guard c.name == "screenshot" else { return nil }
+        if !Agent.wantsPicture(request + " " + intent), warned.insert("no screenshot asked for").inserted {
+            return ("no screenshot asked for", "The user didn't ask for a screenshot, and it doesn't show you anything. Do what they asked for. Only if they do want one, make the same call again.")
+        }
+        // a quick model takes the paragraph it can see, also when the one that is meant is further down
+        let id = Agent.number(c.args["id"]), on = map?.items.first { Double($0.id) == id }, part = said("part").isEmpty ? (on.map { ["text", "h"].contains($0.role) ? $0.label : "" } ?? "") : said("part")
+        let heading = on?.role == "h" || map?.items.contains { $0.role == "h" && Names.bare($0.label) == Names.bare(part) } == true || Names.bare(away).contains("h \"\(Names.bare(part))\"")
+        if !part.isEmpty, !heading, !away.isEmpty, !callLog.contains("read_page"), let app = map?.app, warned.insert("saw only a part").inserted {
+            let page = Screen.readPage(app, limit: 9000)
+            shown += "\n" + page
+            return ("saw only a part", "The page is longer than the screen. Here is all of it. Which paragraph is about what the user asked for («\(request)»)? Call screenshot again with part = the first words of that one. Only if it is the one you chose, make the same call again.\n\(page)")
+        }
+        return nil
+    }
+    static func aboutFiles(_ said: String) -> Bool {
+        Names.bare(said).range(of: "(^|[^ء-ي])[وف]?(ال|بال|لل|عال|هال|ب|ل)?(ملف|ملفات|مجلد|مجلدات|فولدر)($|[^ء-ي])|\\b(files?|folders?)\\b", options: .regularExpression) != nil
+    }
+    static func wantsPicture(_ said: String) -> Bool {
+        Names.bare(said).range(of: "سكرين|شوت|لقط|صور|شاشة|screen|shot|captur|snap|picture|image", options: .regularExpression) != nil
     }
 
     /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request. (What a search engine finds has no such order.)
@@ -1395,6 +1430,7 @@ final class Agent {
     /// Told by the app itself, in the language of the request: so the model needs no turn of its own for it.
     private func tell(_ en: String, _ ar: String) {
         let text = (request.isEmpty ? Lang.current == .ar : UIModel.isArabic(request)) ? ar : en
+        toldUser = true
         DispatchQueue.main.async { self.ui.show(.answer, text) }
     }
     private static func list(_ v: Any?) -> [String] {

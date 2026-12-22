@@ -126,13 +126,14 @@ enum Prompt {
     files/folders with click double=true.
     - Typing without an id types into the focused field. With an id the field is focused first (single-line fields are \
     replaced, a text area goes on after what it holds). field_shows in the response = what the field holds when that isn't simply your text.
-    - SCREENSHOTS: when the user asks for one, call screenshot, never the keys of macOS. Take exactly what they asked for: for a paragraph or a \
+    - SCREENSHOTS: when the user asks for one, call screenshot, never the keys of macOS. They are files for the user and show you nothing. Take exactly what they asked for: for a paragraph or a \
     section («هالفقرة», «القسم تبع الأسعار») part = its heading, which brings all that is under it, or the first words of the paragraph, copied from \
-    the screen or read_page; `to` only when it ends in another paragraph. A photo, chart, table or card: id. The window or everything: whole. Don't scroll there first.
+    the screen or read_page (when the paragraph isn't on the screen, call read_page first; never take another one instead); `to` only when it ends in another paragraph or section. A photo, chart, table or card: id. The window or everything: whole. Don't scroll there first.
     - WHERE IT GOES: folder = the place they name; without one it goes to the TOPIC FOLDER, else to the Desktop. "and AirDrop it / ابعتها ايردروب" = send on the same call; \
     later "send it" = send_files. AirDrop only opens its window: the user picks the receiver. Into a chat or a mail: send=copy, open it there, cmd+v.
-    - FOLDERS: "make a folder for this topic" = make_folder (in Documents unless they say where), with their name for it or a short one from the topic. \
-    It becomes the TOPIC FOLDER. put_files moves what they mean into it: names, "Screenshot*", or since = when they started. Don't do this by hand in Finder.
+    - FOLDERS: "make a folder for this topic" = make_folder (in Documents unless they say where), with the name exactly as they said it, in their language and letters, or a short one from the topic. \
+    It becomes the TOPIC FOLDER. put_files moves what they mean into it: names, "Screenshot*", or since = when they started. You don't see the files of the Mac on the screen and don't need to: put_files and send_files find them by name and tell what is there. \
+    Call them right away, never open Finder for it and never say that a file isn't there before.
     - These four tell the user themselves where it went: set finish=true on the last one, no answer.
     - READING: the screen lists only the visible part. To answer questions about a page, document, email or long list, \
     call read_page (full text, including what is scrolled away) and answer right away: do NOT scroll for questions. \
@@ -328,7 +329,7 @@ enum Prompt {
             "send": ["type": "string", "enum": ["airdrop", "copy"], "description": "copy: to the clipboard"]]),
         fn("make_folder", "Make a new folder. What is saved after that goes there.",
            ["name": ["type": "string"], "in": ["type": "string", "description": "default: Documents"]], ["name"]),
-        fn("put_files", "Move files into a folder. Without files and since: what was saved last.",
+        fn("put_files", "Find files by name in Documents, Desktop and Downloads and move or copy them into a folder. Without files and since: what was saved last.",
            ["folder": ["type": "string", "description": "default: the topic folder"],
             "files": ["type": "array", "items": ["type": "string"], "description": "names, or patterns like Screenshot*"],
             "from": ["type": "string", "description": "the folder they are in now, when known"],

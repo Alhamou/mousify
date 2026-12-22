@@ -433,7 +433,7 @@ class World {
       const names = [a.files || []].flat(); let found = names.length || a.since ? [] : [...d.kept];
       for (const n of names.length ? names : a.since ? ['*'] : []) {
         const base = n.split('/').at(-1), r = new RegExp('^' + bare(base).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*') + (n.includes('*') ? '$' : '')), hits = d.files.filter(f => (!a.from || f.startsWith(where(a.from) + '/')) && r.test(bare(f.split('/').at(-1))));
-        if (!hits.length) return [{ error: `no file fits «${n}». Newest: ${d.files.slice(0, 8).map(f => `«${f}»`).join(', ')}` }, 0];
+        if (!hits.length) return [{ error: `no file fits «${n}». The newest there: ${d.files.slice(0, 12).map(f => `«${f}»`).join(', ')}. A name can be in another language: when one or more of them can be meant, use it or ask which` }, 0];
         if (hits.length > 1 && !n.includes('*')) return [{ error: `${hits.length} files fit «${n}»: ${hits.join(', ')}. Give the whole name, or «${n}*» if all of them are meant` }, 0];
         found.push(...hits);
       }
@@ -447,8 +447,9 @@ class World {
       const all = [...document.querySelectorAll('h1,h2,h3,h4,p,li,td,th,summary')].filter(e => e.offsetHeight), has = (e, w) => (' ' + plain(e.innerText)).includes(' ' + plain(w)), level = e => /^H\d$/.test(e.tagName) ? +e.tagName[1] : 0;
       const exact = all.filter(e => level(e) && plain(e.innerText) === plain(part)), words = plain(part).split(" "); let hits = exact.length ? exact : all.filter(e => has(e, part)); if (!hits.length && words.length > 6) hits = all.filter(e => has(e, words.slice(0, 5).join(" "))); if (!hits.length) return { error: `nothing on this page begins with «${part}». Copy the heading or the first words exactly from the screen or from read_page` };
       if (hits.length > 1) return { error: `${hits.length} parts of this page have «${part}» in them. Copy more of the one that is meant, or ask the user` };
-      const from = all.indexOf(hits[0]); let end = from; if (to) { end = all.findIndex((e, i) => i >= from && has(e, to)); if (end < 0) return { error: `after «${part}» nothing says «${to}»` }; }
-      else if (level(hits[0])) { end = all.findIndex((e, i) => i > from && level(e) && level(e) <= level(hits[0])); end = (end < 0 ? all.length : end) - 1; }
+      const from = all.indexOf(hits[0]); let end = from; const close = h => { const n = all.findIndex((e, i) => i > h && level(e) && level(e) <= level(all[h])); return (n < 0 ? all.length : n) - 1; };
+      if (to) { end = all.findIndex((e, i) => i >= from && level(e) && plain(e.innerText) === plain(to)); end = end >= 0 ? close(end) : all.findIndex((e, i) => i >= from && has(e, to)); if (end < 0) return { error: `after «${part}» nothing says «${to}»` }; }
+      else if (level(hits[0])) end = close(from);
       return { keys: all.slice(from, end + 1).map(e => e.dataset.k).filter(Boolean) };
     }, [text, a.to || '']) : { keys: [it ? it.name : a.whole || 'window'] };
     if (shot.error) return [shot, 0];
@@ -748,6 +749,7 @@ class Agent {
       if (VOICE) { t.request = t.heard = b.heard.trim(); t.cue = questionCue(t.heard); }
       if (!calls.length) {
         if ((!t.steps || t.stuck) && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
+        if (t.aloud && t.told && !/[?؟]$/.test(t.aloud) && !(t.kind === 'question' || t.cue === 'strong')) { t.end = 'done'; break; }      // the user knows already
         if (t.aloud) { t.end = /[?؟]$/.test(t.aloud) ? 'ask' : 'answer'; t.result = `you ${t.end}ed: ${t.aloud}`; t.guards.push('talked'); } else t.end = t.acted ? 'turn complete' : 'nothing';      // the app shows what was said
         break;
       }
@@ -770,6 +772,7 @@ class Agent {
       const a = c.args, reply = r => out.push({ call: c, response: r }), short = Object.entries(a).filter(([k]) => !['intent', 'kind', 'done_when'].includes(k)).map(([k, v]) => `${k}=${String(v).slice(0, 60)}`).join(' ');
       if (!skip && failed && !stillFine(c)) skip = 'skipped: an earlier call in this turn failed. Put that right first, then make this call again, too.';
       if (skip) { this.owe(c, t); reply({ error: skip }); continue; }
+      t.page = c.name === 'screenshot' && !w.blank ? await w.page.evaluate(() => __mousify.read()).catch(() => '') : t.page;
       t.calls.push(c.name); if (++t.steps > MAX_STEPS) { t.end = 'limit'; return; }
       for (const k of ['intent', 'kind', 'done_when']) if (!t[k] && a[k]) t[k] = String(a[k]).trim(); if (a.target) t.target = String(a.target);
       const question = t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind);
@@ -789,7 +792,7 @@ class Agent {
       }
       if (r.error && CHANGING.has(c.name) && !t.guards.slice(objections).some(g => g.startsWith('already'))) { failed = true; if (/takes no text/.test(r.error)) this.owe(c, t, true); }
       if (!r.error) this.madeUp(c, t);
-      if (!r.error && FILING.has(c.name)) t.worked = true;
+      if (!r.error && FILING.has(c.name)) t.worked = t.told = true;
       if (!r.error && s) { t.acted++; if (['open_url', 'open_app', 'quit_app'].includes(c.name)) t.worked = true; else if (CHANGING.has(c.name)) t.pending = true; }
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
@@ -843,6 +846,24 @@ class Agent {
     this.brain.answer(out);
   }
 
+  /// Agent.refuseFiling
+  refuseFiling(c, t, once) {
+    const a = c.args, files = /(^|[^ء-ي])[وف]?(ال|بال|لل|عال|هال|ب|ل)?(ملف|ملفات|مجلد|مجلدات|فولدر)($|[^ء-ي])|\b(files?|folders?)\b/.test(bare(t.request)), finder = c.name === 'open_app' && /^finder$/i.test(a.name || '');
+    if ((finder || ['ask', 'answer'].includes(c.name) && misses(a.text || '')) && files && !t.calls.some(n => ['put_files', 'send_files', 'make_folder'].includes(n))) {
+      const no = once('did not search the files', 'Files and folders of the Mac are not on this screen. put_files and send_files look for them by themselves, in Documents, on the Desktop and in Downloads: call one of them now with the name the user said. It tells you what is there when nothing fits. Only if the user doesn\'t mean files on this Mac, or only wants to see a folder, make the same call again.'); if (no) return no;
+    }
+    if (c.name === 'make_folder' && ARABIC_TEXT.test(t.request) && !ARABIC_TEXT.test(a.name || '') && !t.request.toLowerCase().includes(String(a.name || '').toLowerCase())) {
+      const no = once('another name', `The user said the name in Arabic. Call it exactly as they said it, in Arabic letters («${t.request}»), not «${a.name}». Only if they want it in another language, make the same call again.`); if (no) return no;
+    }
+    if (c.name !== 'screenshot') return null;
+    if (!/سكرين|شوت|لقط|صور|شاشة|screen|shot|captur|snap|picture|image/.test(bare(`${t.request} ${t.intent}`))) {
+      const no = once('no screenshot asked for', "The user didn't ask for a screenshot, and it doesn't show you anything. Do what they asked for. Only if they do want one, make the same call again."); if (no) return no;
+    }
+    const m = this.world.map, on = m.items[a.id - 1], part = a.part || (on && /^(text|h)$/.test(on.role) ? on.label : ''), heading = on?.role === 'h' || m.items.some(i => i.role === 'h' && bare(i.label) === bare(part)) || bare(m.glance || '').includes(`h "${bare(part)}"`);
+    if (!part || heading || !m.glance || t.calls.includes('read_page')) return null;
+    const no = once('saw only a part', `The page is longer than the screen. Here is all of it. Which paragraph is about what the user asked for («${t.request}»)? Call screenshot again with part = the first words of that one. Only if it is the one you chose, make the same call again.\n${(t.page || '').slice(0, 9000)}`); if (no) t.shown += '\n' + t.page; return no;
+  }
+
   refuse(c, t, question) {
     if (CHANGING.has(c.name) && !(t.intent && t.kind && t.done_when) && !t.askedFields) { t.askedFields = true; return ['first action without intent/kind/done_when', 'Before the first action of a request, say what you understood: fill intent, kind, target and done_when on this call (done_when = what must be true on screen, or what must be answered, at the end). Then call it again.']; }
     if (CHANGING.has(c.name) && c.name !== 'quit_app' && /unclear/i.test(t.target) && t.guards.filter(g => g.startsWith('unclear')).length < 2) return ['unclear target', "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, by name. If you now know the exact item, put it in target and call again."];
@@ -850,6 +871,7 @@ class Agent {
     const no = front ? once('closes the tab', `Something is open on the page itself: ${front}. When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, without agreeing to anything. Only if they mean the whole tab, make the same call again.`)
       : ['answer', 'ask'].includes(c.name) && ARABIC_TEXT.test(t.request) && c.args.text && !ARABIC_TEXT.test(c.args.text) && c.args.text.split(/\P{L}+/u).filter(x => x.length > 1).length > 2 ? once('wrong language', `The user speaks Arabic. Write it in ${tongue(t.request)} and call ${c.name} again.`) : null;
     if (no) return no;
+    const filing = this.refuseFiling(c, t, once); if (filing) return filing;
     if (['ask', 'answer'].includes(c.name) && !t.acted && !t.calls.includes('read_page') && misses(c.args.text || '')) {
       const m = this.world.map, away = !!m.glance, shut = unopened(m);
       const look = (shut.length || away) && once('did not look', `You say that it isn't there, but you have not looked yet. It may be ${shut.length ? `behind ${shut.slice(0, 4).join(', ')}${away ? ' or ' : ''}` : ''}${away ? 'further down' : ''}. Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.`); if (look) return look;

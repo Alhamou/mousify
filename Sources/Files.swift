@@ -150,8 +150,8 @@ enum Files {
                 }
             }
             if hits.isEmpty {
-                let there = places.first.map { p in list(p).filter { !isFolder($0) } } ?? []
-                return ([], "no file fits «\(name)»" + (since == nil ? "" : " since then") + " in \(places.map(short).joined(separator: ", "))." + (there.isEmpty ? "" : " Newest in \(short(places[0])): \(newest(there))"))
+                let there = places.flatMap(list).filter { !isFolder($0) }
+                return ([], "no file fits «\(name)»" + (since == nil ? "" : " since then") + " in \(places.map(short).joined(separator: ", "))." + (there.isEmpty ? "" : " The newest there: \(newest(there)). A name can be in another language: when one or more of them can be meant, use it or ask which"))
             }
             found += hits
         }
@@ -163,7 +163,7 @@ enum Files {
         let v = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .contentModificationDateKey])
         return v?.addedToDirectoryDate ?? v?.contentModificationDate ?? .distantPast
     }
-    private static func newest(_ all: [URL]) -> String { all.sorted { added($0) > added($1) }.prefix(8).map { "«\($0.lastPathComponent)»" }.joined(separator: ", ") }
+    private static func newest(_ all: [URL]) -> String { all.sorted { added($0) > added($1) }.prefix(12).map { "«\($0.lastPathComponent)»" }.joined(separator: ", ") }
 
     /// Puts files into a folder. Returns where they are now, and what went wrong with the others.
     static func put(_ files: [URL], into dir: URL, copy: Bool) -> ([URL], String) {
