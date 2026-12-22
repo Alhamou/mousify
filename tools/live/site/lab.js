@@ -24,7 +24,7 @@ const Lab = {
     if (document.visibilityState !== 'visible') return;
     try {
       const n = await (await fetch('/api/next')).json();
-      if (n.run !== Lab.run) location.replace(n.url);
+      if (n.run > Lab.run) location.replace(n.url);
     } catch { /* the runner has stopped */ }
   },
 };

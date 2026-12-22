@@ -29,10 +29,12 @@ class Lab:
         self.model = None                                              # answers generateContent requests (script.py)
         self.begin("/", {})
 
-    def begin(self, url, seed):
+    def begin(self, url, seed, follow=True):
+        """Start the next test. The page in front goes to it by itself, unless it opens in a tab of its own."""
         with self.lock:
             self.run = getattr(self, "run", 0) + 1
             self.url, self.state, self.log, self.ready = url, json.loads(json.dumps(seed)), [], 0
+            self.next = self.run if follow else self.run - 1
             return self.run
 
     def put(self, run, key, value):
@@ -80,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/state":
             return self.reply({"run": self.lab.run, "state": self.lab.snapshot()["state"]})
         if u.path == "/api/next":
-            return self.reply({"run": self.lab.run, "url": self.lab.url})
+            return self.reply({"run": self.lab.next, "url": self.lab.url})
         if u.path == "/api/report":                                    # a slow report, for the "wait for it" tests
             time.sleep(3)
             return self.reply({"sales": "12,480", "orders": 318})

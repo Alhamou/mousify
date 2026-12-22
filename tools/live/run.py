@@ -131,7 +131,7 @@ class Runner:
         if s.fresh:
             subprocess.run(["osascript", "-e", f'quit app "{self.opt.browser}"'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(2)
-        lab.begin(url, s.seed)
+        lab.begin(url, s.seed, follow=not (s.fresh or s.tab))
         if not (s.fresh or s.tab):
             self.browser()
             if self.until(lambda: lab.ready, 5):
