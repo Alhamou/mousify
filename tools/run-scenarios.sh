@@ -25,15 +25,15 @@ done
 import json, sys
 rows = [l.rstrip("\n").split("\t", 2) for l in open(sys.argv[1], encoding="utf-8")]
 ok_for = {"answer": {"answer"}, "ask": {"ask"}, "answer-or-ask": {"answer", "ask"}, "done": {"done", "finish"}}
-passed = secs = tok = 0
+passed = secs = answers = 0
 for expect, cmd, rec in rows:
     r = json.loads(rec) if rec.strip() else {}
     end = r.get("end_call") or r.get("end") or "no record"
     good = expect == "any" or end in ok_for.get(expect, set())
-    passed += good; secs += r.get("secs", 0); tok += r.get("tokens_in", 0)
+    passed += good; secs += r.get("secs", 0); answers += r.get("answers", 0)
     g = ", ".join(r.get("guards", []))
     print(f"{'PASS' if good else 'FAIL'}  want {expect:<13} got {end:<8} {r.get('steps', 0):>2} steps {r.get('secs', 0):>5.1f}s  {cmd[:48]}" + (f"  [guards: {g}]" if g else ""))
 n = len(rows) or 1
-print(f"\n{passed}/{len(rows)} passed · avg {secs / n:.1f} s · avg {tok // n} input tokens per task")
+print(f"\n{passed}/{len(rows)} passed · avg {secs / n:.1f} s · avg {answers / n:.1f} answers of the model per task")
 PY
 rm -f $out

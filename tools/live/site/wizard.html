@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>New project · Falcon</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+const T = [['blank', 'Blank', 'Start from nothing'], ['kanban', 'Kanban board', 'To do, doing, done'], ['timeline', 'Timeline', 'Plan by week']];
+let step = 1, p = { name: '', template: '', members: [] }, bad = '';
+const steps = {
+  1: () => [el('label.field', {}, 'Project name', el('input', { value: p.name, oninput: e => { p.name = e.target.value; } })), bad && el('p.bad', { role: 'alert' }, bad)],
+  2: () => [el('p', {}, 'Choose a template'), el('div.row', { role: 'radiogroup', 'aria-label': 'Template' }, T.map(([k, t, d]) => el('div.card', { role: 'radio', tabindex: '0', 'aria-checked': String(p.template === k), style: `cursor:pointer;width:200px;${p.template === k ? 'border-color:var(--go)' : ''}`, onclick: () => { p.template = k; draw(); } }, el('b', {}, t), el('div.soft', {}, d))))],
+  3: () => [el('label.field', {}, 'Invite people by email', el('input', { id: 'inv', type: 'email', placeholder: 'name@example.com' })), el('button', { onclick: () => { const v = $('#inv').value.trim(); if (v) { p.members.push(v); draw(); } } }, 'Add'), el('p', {}, p.members.join(', ') || 'Nobody invited yet.')],
+  4: () => [el('p', {}, 'Name: ', el('b', {}, p.name)), el('p', {}, 'Template: ', el('b', {}, T.find(t => t[0] === p.template)?.[1] || 'none')), el('p', {}, 'People: ', el('b', {}, p.members.join(', ') || 'only you'))],
+};
+function draw() {
+  if (Lab.S.created) return swap(document.body, topbar('Falcon', [['Projects', '/wizard.html'], ['Billing', '/billing.html']]), el('main', {}, el('h1', {}, `Project ${Lab.S.created.name} is ready`)));
+  const next = () => { bad = ''; if (step === 1 && !p.name.trim()) bad = 'Please give the project a name'; else if (step === 4) { Lab.put('created', { ...p }); } else step++; draw(); };
+  swap(document.body, topbar('Falcon', [['Projects', '/wizard.html'], ['Billing', '/billing.html']]), el('main', { style: 'max-width:720px' }, el('h1', {}, 'New project'), el('p.soft', {}, `Step ${step} of 4`), el('div.card', {}, steps[step](), el('div.row.end', { style: 'margin-top:20px' }, step > 1 && el('button', { onclick: () => { step--; draw(); } }, 'Back'), step === 3 && !p.members.length && el('button', { onclick: next }, 'Skip'), el('button.primary', { onclick: next }, step === 4 ? 'Create project' : 'Next')))));
+}
+Lab.boot(draw);
+</script></body></html>

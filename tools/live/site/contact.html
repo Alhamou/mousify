@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Contact us · Nour Store</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+let f = { name: '', email: '', topic: '', msg: '', by: 'email' }, err = {};
+function draw() {
+  if (Lab.S.submitted) return swap(document.body, topbar('Nour Store', [['Store', '/shop.html']]), el('main', {}, el('h1', {}, 'Thanks, we got your message.')));
+  const keep = k => ({ name: k, value: f[k], oninput: e => { f[k] = e.target.value; Lab.put('fields', { ...f }); }, 'aria-invalid': err[k] ? 'true' : null });
+  const send = e => { e.preventDefault(); err = {}; if (!f.name.trim()) err.name = 'Please enter your name'; if (!/^\S+@\S+\.\S+$/.test(f.email)) err.email = 'Please enter a valid email address'; if (!f.topic) err.topic = 'Please choose a topic'; if (!f.msg.trim()) err.msg = 'Please write a message';
+    if (Object.keys(err).length) Lab.add('errors', Object.keys(err)); else Lab.put('submitted', { ...f }); draw(); };
+  const field = (k, t, input) => el('label.field', {}, t, input, err[k] && el('span.bad', { role: 'alert' }, err[k]));
+  swap(document.body, topbar('Nour Store', [['Store', '/shop.html'], ['Help', '/docs.html']]), el('main', {}, el('h1', {}, 'Contact us'), el('form.card', { novalidate: true, onsubmit: send },
+    field('name', 'Full name *', el('input', keep('name'))), field('email', 'Email *', el('input', { type: 'email', ...keep('email') })),
+    field('topic', 'Topic *', el('select', { name: 'topic', onchange: e => { f.topic = e.target.value; Lab.put('fields', { ...f }); } }, [['', 'Choose…'], ['order', 'My order'], ['billing', 'Billing'], ['press', 'Press'], ['other', 'Something else']].map(([k, t]) => el('option', { value: k, selected: f.topic === k }, t)))),
+    field('msg', 'Message *', el('textarea', { rows: '4', ...keep('msg') }, f.msg)),
+    el('fieldset', { style: 'border:0;padding:0;margin:0 0 14px' }, el('legend', {}, 'How should we answer?'), [['email', 'By email'], ['phone', 'By phone']].map(([k, t]) => el('label', { style: 'margin-inline-end:14px' }, el('input', { type: 'radio', name: 'by', checked: f.by === k, onchange: () => { f.by = k; Lab.put('fields', { ...f }); } }), ' ', t))),
+    el('button.primary', { type: 'submit' }, 'Send message'))));
+}
+Lab.boot(draw);
+</script></body></html>

@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>SkyFinder · Flights</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>.cal{display:grid;grid-template-columns:repeat(7,38px);gap:4px}.cal button{padding:7px 0;text-align:center}.pop{position:relative}</style>
+<body><script>
+const CITY = [['BER', 'Berlin'], ['BEY', 'Beirut'], ['DAM', 'Damascus'], ['DXB', 'Dubai'], ['IST', 'Istanbul'], ['FRA', 'Frankfurt'], ['BCN', 'Barcelona'], ['BUD', 'Budapest'], ['AMM', 'Amman']];
+const F = [['f1', 'Cedar Air', '06:10', '13:40', 'Direct', '3h 30m', 289], ['f2', 'Bosphorus', '08:00', '17:25', '1 stop', '7h 25m', 174], ['f3', 'Levant Wings', '11:45', '19:05', 'Direct', '3h 20m', 241], ['f4', 'EuroJet', '15:30', '23:10', '1 stop', '6h 40m', 198], ['f5', 'Cedar Air', '20:15', '03:50', 'Direct', '3h 35m', 312]];
+let q = { trip: 'round', from: '', to: '', date: '', pax: 1 }, m = 2, open = null, results = null, sort = 'best';            // m = 2: March 2027
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July'], set = o => { Object.assign(q, o); Lab.put('form', { ...q }); draw(); };
+function city(k, label) {
+  const inp = el('input', { role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-label': label, placeholder: 'City or airport', autocomplete: 'off', value: q[k] ? CITY.find(c => c[0] === q[k])[1] : '' });
+  const box = el('div.menu', { role: 'listbox', hidden: true });
+  inp.addEventListener('input', () => { q[k] = ''; const t = inp.value.trim().toLowerCase(), hit = t ? CITY.filter(c => c[1].toLowerCase().startsWith(t)) : []; box.hidden = !hit.length; inp.setAttribute('aria-expanded', String(!!hit.length)); swap(box, hit.map(c => el('div', { role: 'option', onmousedown: e => { e.preventDefault(); set({ [k]: c[0] }); } }, `${c[1]} (${c[0]})`))); });
+  return el('div.pop', {}, el('label.field', { style: 'margin:0' }, label, inp), box);
+}
+function calendar() {
+  const first = (new Date(2027, m, 1).getDay() + 6) % 7, days = new Date(2027, m + 1, 0).getDate();
+  return el('div.menu', { role: 'dialog', 'aria-label': 'Choose a date', style: 'padding:14px' }, el('div.row.between', {}, el('button.icon', { 'aria-label': 'Previous month', onclick: () => { m = Math.max(0, m - 1); draw(); } }, icon('left')), el('b', { 'aria-live': 'polite' }, `${MONTHS[m]} 2027`), el('button.icon', { 'aria-label': 'Next month', onclick: () => { m = Math.min(6, m + 1); draw(); } }, icon('right'))),
+    el('div', { role: 'grid', style: 'margin-top:10px' }, Array.from({ length: Math.ceil((first + days) / 7) }, (_, w) => el('div.cal', { role: 'row' }, Array.from({ length: 7 }, (_, d) => { const n = w * 7 + d - first + 1; return el('div', { role: 'gridcell' }, n > 0 && n <= days && el('button', { onclick: () => { open = null; set({ date: `2027-${String(m + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}` }); } }, String(n))); })))));
+}
+function draw() {
+  const list = results && [...F].sort((a, b) => sort === 'price' ? a[6] - b[6] : 0);
+  swap(document.body, topbar('SkyFinder', [['Flights', '/travel.html'], ['Help', '/docs.html']]), el('main', {}, el('h1', {}, 'Where to next?'), el('div.card', {}, el('div.row', { role: 'radiogroup', 'aria-label': 'Trip' }, [['round', 'Round trip'], ['oneway', 'One way']].map(([k, t]) => el('label', {}, el('input', { type: 'radio', name: 'trip', checked: q.trip === k, onchange: () => set({ trip: k }) }), ' ', t))),
+      el('div.row', { style: 'align-items:end;margin-top:14px' }, city('from', 'From'), city('to', 'To'),
+        el('div.pop', {}, el('div', {}, 'Departure'), el('button', { 'aria-haspopup': 'dialog', onclick: () => { open = open === 'cal' ? null : 'cal'; draw(); } }, q.date || 'Pick a date'), open === 'cal' && calendar()),
+        el('div', {}, el('div', {}, 'Passengers'), el('div.row', {}, el('button.icon', { 'aria-label': 'Fewer passengers', onclick: () => set({ pax: Math.max(1, q.pax - 1) }) }, icon('minus')), el('b', {}, String(q.pax)), el('button.icon', { 'aria-label': 'More passengers', onclick: () => set({ pax: q.pax + 1 }) }, icon('plus')))),
+        el('button.primary', { onclick: () => { Lab.put('search', { ...q }); results = 'wait'; draw(); setTimeout(() => { results = 1; draw(); }, 1300); } }, 'Search flights'))),
+    results === 'wait' && el('div.spin', { role: 'progressbar', 'aria-label': 'Searching' }),
+    results === 1 && [el('div.row.between', { style: 'margin-top:22px' }, el('h2', {}, `${F.length} flights`), el('div.row', {}, 'Sort', ['best', 'price'].map(s => el('button' + (sort === s ? '.primary' : ''), { 'aria-pressed': String(sort === s), onclick: () => { sort = s; draw(); } }, s === 'best' ? 'Best' : 'Cheapest')))),
+      list.map(f => el('div.card.row.between', { style: 'margin-bottom:10px' }, el('div', {}, el('b', {}, `${f[2]} – ${f[3]}`), el('div.soft', {}, f[1])), el('div', {}, f[5], el('div.soft', {}, f[4])), el('div.row', {}, el('b', {}, '€' + f[6]), el('button', { onclick: () => { Lab.put('picked', f[0]); toast('Flight selected'); } }, Lab.S.picked === f[0] ? 'Selected' : 'Select')))) ]));
+}
+Lab.boot(s => { if (s.results) { results = 1; Object.assign(q, { from: 'BER', to: 'BEY', date: '2027-03-15' }); } draw(); });
+</script></body></html>

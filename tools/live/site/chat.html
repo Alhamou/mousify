@@ -1,0 +1,15 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>دردشة</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>.app{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 58px)}.side{border-inline-end:1px solid var(--line);background:#fff;overflow:auto}.who{display:flex;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);cursor:pointer}.who.sel{background:#eaf0ff}.msgs{padding:20px;overflow:auto;display:grid;gap:8px;align-content:start}.msg{background:#fff;border-radius:12px;padding:8px 12px;max-width:70%;justify-self:start}.msg.me{background:#d9f5e3;justify-self:end}.pane{display:grid;grid-template-rows:auto 1fr auto}.compose{display:flex;gap:10px;padding:12px;background:#fff;border-top:1px solid var(--line)}.compose [contenteditable]{flex:1;border:1px solid #c9ced6;border-radius:20px;padding:9px 14px;min-height:42px}</style>
+<body><script>
+const W = [['mama', 'ماما', [['', 'صباح الخير حبيبي'], ['', 'لا تنسى تجيب خبز وإنت جاي']], '11:20'], ['ahmad-w', 'أحمد الشغل', [['', 'الاجتماع الساعة 3'], ['me', 'تمام']], '10:05'], ['ahmad-s', 'أحمد صالح', [['', 'وينك يا زلمة؟']], '09:48'], ['lina', 'لينا', [['me', 'شكراً كتير'], ['', 'ولو!']], 'مبارح'], ['family', 'مجموعة العيلة', [['', 'الغدا يوم الجمعة عند تيتة']], 'مبارح']];
+let cur = null;
+function draw() {
+  const sent = Lab.S.sent || [], w = W.find(x => x[0] === cur), all = x => [...x[2], ...sent.filter(s => s.to === x[0]).map(s => ['me', s.text])];
+  const send = () => { const t = $('#box').innerText.trim(); if (!t) return; Lab.put('draft', null); Lab.add('sent', { to: cur, text: t }); draw(); };
+  document.title = w ? w[1] + ' · دردشة' : 'دردشة';
+  swap(document.body, topbar('دردشة', [['المحادثات', '/chat.html'], ['البريد', '/mail.html']]), el('div.app', {}, el('div.side', { 'aria-label': 'المحادثات', role: 'list' }, W.map(x => el('div.who' + (x[0] === cur ? '.sel' : ''), { role: 'listitem', onclick: () => { cur = x[0]; Lab.put('chat', cur); draw(); } }, el('div', {}, el('b', {}, x[1]), el('div.soft', {}, all(x).at(-1)[1])), el('span.soft', {}, x[3])))),
+    w ? el('div.pane', {}, el('div', { style: 'padding:12px 20px;background:#fff;border-bottom:1px solid var(--line)' }, el('b', {}, w[1])), el('div.msgs', {}, all(w).map(([by, t]) => el('div.msg' + (by && '.me'), {}, t))),
+      el('div.compose', {}, el('div', { id: 'box', contenteditable: 'true', role: 'textbox', 'aria-label': 'اكتب رسالة', oninput: e => Lab.put('draft', { to: cur, text: e.target.innerText.trim() }), onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } } }), el('button.icon', { 'aria-label': 'إرسال', onclick: send }, icon('send')))) : el('div', { style: 'display:grid;place-items:center' }, el('p.soft', {}, 'اختر محادثة'))));
+}
+Lab.boot(draw);
+</script></body></html>

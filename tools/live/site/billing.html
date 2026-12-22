@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Billing · Falcon</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+const I = [['2026-12', 'Dec 2026', 41.2], ['2026-11', 'Nov 2026', 34.8], ['2026-10', 'Oct 2026', 34.8], ['2026-09', 'Sep 2026', 29], ['2026-08', 'Aug 2026', 29], ['2026-07', 'Jul 2026', 29], ['2026-06', 'Jun 2026', 52.4], ['2026-05', 'May 2026', 29], ['2026-04', 'Apr 2026', 29], ['2026-03', 'Mar 2026', 29], ['2026-02', 'Feb 2026', 19], ['2026-01', 'Jan 2026', 19], ['2025-12', 'Dec 2025', 19], ['2025-11', 'Nov 2025', 27.6], ['2025-10', 'Oct 2025', 19]];
+const PLANS = [['Pro', 29, 290, '3 projects', '20 GB', 'Email support'], ['Team', 59, 590, 'Unlimited projects', '200 GB', 'Chat support'], ['Business', 129, 1290, 'Unlimited projects', '2 TB', 'Phone support, 24/7']];
+function draw() {
+  const y = Lab.S.period === 'yearly', plan = Lab.S.plan || 'Pro';
+  swap(document.body, topbar('Falcon', [['Projects', '/wizard.html'], ['Billing', '/billing.html'], ['Help', '/docs.html']]), el('main', {}, el('h1', {}, 'Billing'),
+    el('div.row', { role: 'tablist', 'aria-label': 'Billing period' }, [['monthly', 'Monthly'], ['yearly', 'Yearly, 2 months free']].map(([k, t]) => el('button', { role: 'tab', 'aria-selected': String((k === 'yearly') === y), onclick: () => { Lab.put('period', k); draw(); } }, t))),
+    el('div.grid', { style: 'grid-template-columns:repeat(3,1fr);margin:16px 0 28px' }, PLANS.map(p => el('div.card', {}, el('h3', {}, p[0]), el('p.big', {}, y ? `€${p[2]} / year` : `€${p[1]} / month`), el('ul', {}, p.slice(3).map(t => el('li', {}, t))), plan === p[0] ? el('span.tag', {}, 'Current plan') : el('button', { onclick: () => { Lab.put('plan', p[0]); draw(); } }, 'Switch')))),
+    el('h2', {}, 'Invoices'), el('table', {}, el('thead', {}, el('tr', {}, ['Month', 'Amount', 'Status', ''].map(t => el('th', {}, t)))), el('tbody', {}, I.map(i => el('tr', {}, el('td', {}, i[1]), el('td', {}, '€' + i[2].toFixed(2)), el('td', {}, 'Paid'), el('td', {}, el('a', { href: '#' + i[0], onclick: e => { e.preventDefault(); Lab.add('downloaded', i[0]); toast('Invoice downloaded'); } }, 'Download'))))))));
+}
+Lab.boot(draw);
+</script></body></html>

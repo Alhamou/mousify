@@ -23,18 +23,25 @@ enum Config {
     /// Stop listening after this long with no speech and no running task.
     /// Words the speech transcript should expect (Gemini Live `customVocabulary`): app names and the Syrian verbs
     /// people use with a computer. Without it short Arabic commands often come back as Spanish or Hindi gibberish.
+    /// It pulls towards itself: with «سطح المكتب» in it, «صورة البيت» was heard as that. `tools/live/brain.py --hear` tells.
     /// MOUSIFY_VOCAB=0 turns it off; it is also dropped for the rest of the run if the Live setup refuses it.
     static var vocabRejected = false
     static var vocabulary: [String] {
         if env["MOUSIFY_VOCAB"] == "0" || vocabRejected { return [] }
         return ["Mousify", "Safari", "Chrome", "Google Chrome", "Finder", "Gmail", "YouTube", "Facebook", "WhatsApp",
-                "Telegram", "Notes", "Calculator", "System Settings", "Desktop", "Downloads", "Screenshot", "Claude", "ChatGPT",
+                "Telegram", "Notes", "Calculator", "System Settings", "Downloads", "Screenshot", "Claude", "ChatGPT",
                 "سكّر", "سكّرها", "افتح", "افتحها", "فوت", "طلاع", "ارجع", "رجّع", "كبّس", "اضغط", "دوّر", "فتّش", "نزّل",
                 "طلّع", "كبّر", "صغّر", "وريني", "فرجيني", "اعرضلي", "قلي", "شو", "قديش", "وين", "مين", "هاد", "هي", "هلق",
-                "خلص", "خلاص", "وقّف", "كمان", "التانية", "اللي بعدها", "اللي قبلها", "سطح المكتب", "التنزيلات", "الإعدادات",
+                "خلص", "خلاص", "وقّف", "كمان", "التانية", "اللي بعدها", "اللي قبلها", "التنزيلات", "الإعدادات",
                 "المتصفح", "كروم", "سفاري", "فيسبوك", "يوتيوب", "واتساب", "جيميل", "موافقة", "إرسال", "حذف"]
     }
     static let idleTimeout: TimeInterval = 45
+    /// The log and the task records go here; the live tests (tools/live) use a folder of their own.
+    static let logDir = URL(fileURLWithPath: env["MOUSIFY_LOG_DIR"] ?? NSHomeDirectory() + "/Library/Logs", isDirectory: true)
+    /// What looks at pictures for the Live engine (Eyes in Look.swift).
+    static var eyesModel: String { env["MOUSIFY_EYES_MODEL"] ?? "gemini-3.5-flash-lite" }
+    /// Where Gemini is; the live tests answer on this Mac instead, with a scripted model.
+    static var apiBase: String { env["MOUSIFY_API_BASE"] ?? "https://generativelanguage.googleapis.com" }
     static let maxSteps = 25
 
     /// OpenAI engine (GPT.swift).
@@ -62,7 +69,7 @@ enum Config {
 
 /// Tiny logger: stdout + ~/Library/Logs/Mousify.log. At 512 KB the file moves to Mousify.1.log (one old file kept).
 enum Log {
-    private static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")
+    static let url = Config.logDir.appendingPathComponent("Mousify.log")
     private static let q = DispatchQueue(label: "mousify.log")
     private static let t0 = Date()
     private static var started = false
@@ -96,7 +103,7 @@ enum Log {
 /// The record is written a moment after the task ends: when a task ends on a finishing action, the model's usage
 /// report for that turn arrives after the end, and is still added to the record.
 enum TaskLog {
-    static let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify-tasks.jsonl")
+    static let url = Config.logDir.appendingPathComponent("Mousify-tasks.jsonl")
     private static let q = DispatchQueue(label: "mousify.tasklog")
     private static var pending: [String: Any]?
     private static var gen = 0
@@ -120,6 +127,9 @@ enum TaskLog {
             pending = r
         }
     }
+
+    /// Write what is pending now (the app is about to quit).
+    static func close() { q.sync { flush() } }
 
     private static func flush() {
         guard let r = pending else { return }

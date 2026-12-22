@@ -19,7 +19,10 @@ final class UIModel: ObservableObject {
     @Published var mode: SafetyMode = SafetyMode.current
     @Published var engine: Engine = Engine.current
     @Published var lang: Lang = Lang.current
+    @Published var browser: Browser.App? = Browser.current
+    @Published var pictures = Look.wanted
     var onEngine: ((Engine) -> Void)?
+    var onPictures: ((Bool) -> Void)?
     var onDrag: ((Bool) -> Void)?             // true while the user drags the panel, false when they let go
     @Published var device = ""
     @Published var approval: Approval?
@@ -84,6 +87,7 @@ struct PanelView: View {
     private var pill: some View {
         HStack(spacing: 12) {
             modeMenu
+            browserMenu
             center.frame(minWidth: 150, alignment: .center)
             iconButton(m.typing ? "keyboard.fill" : "keyboard", help: L("Type a command", "اكتب أمر")) {
                 m.typing.toggle(); m.onTypingChanged?(m.typing)
@@ -132,19 +136,16 @@ struct PanelView: View {
         Menu {
             Section(L("Safety mode", "وضع الأمان")) {
                 ForEach(SafetyMode.allCases, id: \.rawValue) { mode in
-                    Button {
-                        m.mode = mode; SafetyMode.current = mode
-                    } label: {
-                        Label("\(mode.title) — \(mode.detail)", systemImage: mode == m.mode ? "checkmark" : mode.symbol)
-                    }
+                    choice(mode == m.mode, "\(mode.title) — \(mode.detail)", Image(systemName: mode.symbol)) { m.mode = mode; SafetyMode.current = mode }
                 }
             }
             Section(L("Engine", "المحرك")) {
                 ForEach(Engine.allCases, id: \.rawValue) { e in
-                    Button { m.onEngine?(e) } label: {
-                        Label("\(e.title) — \(e.detail)", systemImage: e == m.engine ? "checkmark" : e.symbol)
-                    }
+                    choice(e == m.engine, "\(e.title) — \(e.detail)", Image(systemName: e.symbol)) { m.onEngine?(e) }
                 }
+            }
+            Section(L("Pictures", "الصور")) {
+                choice(m.pictures, "\(Look.title) — \(Look.detail)", Image(systemName: "eye")) { m.onPictures?(!m.pictures) }
             }
         } label: {
             HStack(spacing: 4) {
@@ -155,7 +156,25 @@ struct PanelView: View {
             .foregroundStyle(modeColor)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help(L("Safety mode and engine", "وضع الأمان والمحرك"))
+        .help(L("Safety mode, engine and pictures", "وضع الأمان والمحرك والصور"))
+    }
+    /// The browser websites open in: its own icon, so one look tells which one it is.
+    private var browserMenu: some View {
+        Menu {
+            Section(L("Open websites in", "افتح المواقع بـ")) {
+                ForEach(Browser.installed, id: \.id) { b in
+                    choice(b == m.browser, b.name, Image(nsImage: b.icon)) { m.browser = b; Browser.choose(b) }
+                }
+            }
+        } label: {
+            if let b = m.browser { Image(nsImage: b.icon) } else { Image(systemName: "globe").foregroundStyle(.white.opacity(0.85)) }
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(L("Default browser: ", "المتصفح الافتراضي: ") + (m.browser?.name ?? "-"))
+    }
+    /// An entry of a menu that has a tick when it is the chosen one.
+    private func choice(_ on: Bool, _ title: String, _ icon: Image, _ choose: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { _ in choose() })) { Label { Text(title) } icon: { icon } }
     }
     private var modeColor: Color {
         switch m.mode {
@@ -341,6 +360,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.contentView = host
+        panel.appearance = NSAppearance(named: .darkAqua)          // it is always dark: on a light Mac its menu buttons would be black on black
         super.init()
         model.onDrag = { [weak self] dragging in self?.drag(dragging) }
         panel.delegate = self

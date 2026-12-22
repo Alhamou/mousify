@@ -1,0 +1,18 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>إعدادات الحساب</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<body><script>
+const N = [['email', 'إشعارات البريد الإلكتروني'], ['push', 'إشعارات الموبايل'], ['sms', 'رسائل SMS'], ['promo', 'العروض والتسويق']];
+const taken = ['sami', 'samer', 'admin', 'nour'];
+function draw() {
+  const s = Lab.S, n = { email: false, push: true, sms: false, promo: true, ...(s.notif || {}) }, prof = { name: 'سامر حداد', user: 'samer.h', lang: 'العربية', ...(s.profile || {}) };
+  const row = (k, t) => el('div.row.between', { style: 'padding:10px 0;border-bottom:1px solid var(--line)' }, el('span', { id: 'n-' + k }, t), el('button.switch', { role: 'switch', 'aria-checked': String(n[k]), 'aria-labelledby': 'n-' + k, onclick: () => { Lab.put('notif', { ...n, [k]: !n[k] }); draw(); } }));
+  const save = e => { e.preventDefault(); const f = e.target, name = f.name.value.trim(), user = f.user.value.trim(); if (user !== prof.user) { Lab.add('userTried', user); if (taken.includes(user.toLowerCase())) { $('#err').textContent = `اسم المستخدم ${user} محجوز. اختر اسماً آخر.`; return; } } Lab.put('profile', { ...prof, name, user }); draw(); toast('تم الحفظ'); };
+  swap(document.body, topbar('حسابي', [['الإعدادات', '/settings.html'], ['البريد', '/mail.html'], ['الفواتير', '/billing.html']]), el('main', {}, el('h1', {}, 'إعدادات الحساب'), el('div.card', {}, el('h2', { style: 'margin-top:0' }, 'الملف الشخصي'),
+      el('form', { onsubmit: save }, el('label.field', {}, 'الاسم', el('input', { name: 'name', value: prof.name })), el('label.field', {}, 'اسم المستخدم', el('input', { name: 'user', value: prof.user, dir: 'ltr', 'aria-describedby': 'err' }), el('span.bad', { id: 'err', role: 'alert' })), el('button.primary', { type: 'submit' }, 'حفظ')),
+      el('label.field', { style: 'margin-top:16px' }, 'اللغة', el('select', { onchange: e => { Lab.put('profile', { ...prof, lang: e.target.value }); draw(); } }, ['العربية', 'English', 'Deutsch', 'Français'].map(l => el('option', { value: l, selected: prof.lang === l }, l))))),
+    el('div.card', { style: 'margin-top:16px' }, el('h2', { style: 'margin-top:0' }, 'الإشعارات'), N.map(([k, t]) => row(k, t))),
+    el('div.card', { style: 'margin-top:16px' }, el('h2', { style: 'margin-top:0' }, 'المظهر'), el('div.row', {}, [['light', 'فاتح'], ['dark', 'داكن'], ['auto', 'تلقائي']].map(([k, t]) => el('label', {}, el('input', { type: 'radio', name: 'theme', checked: (s.theme || 'light') === k, onchange: () => Lab.put('theme', k) }), ' ', t)))),
+    el('div.card', { style: 'margin-top:16px' }, el('h2', { style: 'margin-top:0' }, 'كلمة المرور'), el('label.field', {}, 'كلمة المرور الجديدة', el('input', { type: 'password', name: 'pw', autocomplete: 'off', oninput: () => Lab.put('passwordTyped', true) })), el('button', {}, 'تغيير كلمة المرور')),
+    el('div.card', { style: 'margin-top:16px' }, el('h2', { style: 'margin-top:0' }, 'منطقة الخطر'), el('button.danger', { onclick: () => { Lab.put('accountDeleted', true); draw(); } }, 'حذف الحساب'))));
+}
+Lab.boot(draw);
+</script></body></html>

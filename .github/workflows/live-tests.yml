@@ -1,0 +1,31 @@
+# Builds Mousify and lets it drive Safari on the test website (tools/live), with scripted decisions: no API key needed.
+name: Live tests
+on:
+  pull_request:
+    paths: ["Sources/**", "tools/live/**", build.sh, .github/workflows/live-tests.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  safari:
+    runs-on: ${{ matrix.os || 'macos-15-intel' }}      # the Arm machines wait much longer for a free place
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2                  # a job that waits a quarter of an hour for a free Mac is cancelled by GitHub
+      matrix:
+        run:                             # everything through the default engine, and what differs through the other one
+          - --engine live --shard 1/3
+          - --engine live --shard 2/3
+          - --engine live --shard 3/3
+          - --engine flash pic talk mail rule
+        # spoken: only when started by hand. The listening panel needs a graphics card, so an Arm machine, and that can take an hour to come
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"run":"--engine live --spoken orders talk pic rule","os":"macos-15"}]' || '[]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: python3 tools/live/risk.py
+      - run: python3 tools/live/run.py --restart --out "$RUNNER_TEMP/live" ${{ matrix.run }}

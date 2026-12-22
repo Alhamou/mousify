@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitors: [Any] = []
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.5)      // an app that doesn't answer may not hold us up for 6 s
         ui = UIModel()
         panel = PanelController(model: ui)
         cursor = GhostCursor()
@@ -34,6 +35,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let app = Screen.targetApp() {
                     print(args.contains("--page") ? Screen.readPage(app) : Screen.build(app).text)
                 }
+                exit(0)
+            }
+            return
+        }
+        if let i = args.firstIndex(of: "--press"), i + 1 < args.count {   // tests: one shortcut in the front app
+            DispatchQueue.global().async {
+                if let app = Screen.targetApp() { Actions.activate(app); _ = Actions.press(args[i + 1]); usleep(300_000) }
                 exit(0)
             }
             return
@@ -100,7 +108,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mi.state = e == Engine.current ? .on : .off
             menu.addItem(mi)
         }
+        let pi = item("\(Look.title) — \(Look.detail)", #selector(togglePictures)); pi.state = Look.wanted ? .on : .off
+        menu.addItem(pi)
         menu.addItem(.separator())
+        let bh = NSMenuItem(title: L("Open websites in", "افتح المواقع بـ"), action: nil, keyEquivalent: ""); bh.isEnabled = false
+        menu.addItem(bh)
+        for b in Browser.installed {
+            let mi = item(b.name, #selector(setBrowser(_:)))
+            mi.representedObject = b.id; mi.image = b.icon
+            mi.state = b == Browser.current ? .on : .off
+            menu.addItem(mi)
+        }
         menu.addItem(.separator())
         let lh = NSMenuItem(title: L("Language", "اللغة"), action: nil, keyEquivalent: ""); lh.isEnabled = false
         menu.addItem(lh)
@@ -129,13 +147,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func setEngine(_ sender: NSMenuItem) {
         agent.setEngine(Engine.allCases[sender.tag]); rebuildMenu()
     }
+    @objc private func togglePictures() { agent.setPictures(!Look.wanted); rebuildMenu() }
+    @objc private func setBrowser(_ sender: NSMenuItem) {
+        guard let b = Browser.installed.first(where: { $0.id == sender.representedObject as? String }) else { return }
+        Browser.choose(b); ui.browser = b; rebuildMenu()
+    }
     @objc private func setLang(_ sender: NSMenuItem) {
         let l = Lang.allCases[sender.tag]
         Lang.current = l; ui.lang = l
         ui.mode = SafetyMode.current                 // re-publish so titles redraw in the new language
         rebuildMenu()
     }
-    @objc private func openLog() { NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Mousify.log")) }
+    @objc private func openLog() { NSWorkspace.shared.open(Log.url) }
     @objc private func resetPanel() { panel.resetPosition() }
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -163,7 +186,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         for mi in menu.items where mi.action == #selector(setMode(_:)) { mi.state = mi.tag == SafetyMode.current.rawValue ? .on : .off }
+        for mi in menu.items where mi.action == #selector(togglePictures) { mi.state = Look.wanted ? .on : .off }
+        for mi in menu.items where mi.action == #selector(setBrowser(_:)) { mi.state = mi.representedObject as? String == Browser.current?.id ? .on : .off }
     }
+}
+
+// tests (tools/live/brain.py): the prompt, the tools and the words that need an OK, without starting the app
+if CommandLine.arguments.contains("--prompt") {
+    let all: [String: Any] = ["system": Prompt.system, "flashNote": Prompt.flashNote, "first": Prompt.first, "tools": Prompt.tools, "flashTools": Prompt.flashTools,
+                              "safety": ["critical": Safety.critical, "finishing": Safety.finishing, "deals": Safety.deals, "moderate": Safety.moderate, "replies": Safety.replies,
+                                         "firstOnly": Safety.firstOnly, "aloneOnly": Safety.aloneOnly, "before": Safety.before, "harmless": [Safety.harmless], "bin": Safety.bin, "final": Safety.final,
+                                         "wayOut": Safety.wayOut, "composers": Safety.composers, "searches": Safety.searches, "secrets": Safety.secrets],
+                              "vocabulary": Config.vocabulary,
+                              "eyes": Eyes.prompt, "eyesAnswer": Eyes.answer]
+    FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: all)) ?? Data())
+    exit(0)
+}
+
+// tests (tools/live/risk.py): what needs an OK, for a list of clicks and keys
+if CommandLine.arguments.contains("--risk") {
+    let asked = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [[String: String]] ?? []
+    let risks = asked.map { a -> Int in
+        let label = a["label"] ?? "", role = a["role"] ?? "", draft = a["draft"] != nil
+        if a["drop"] != nil { return Safety.risk(droppedOn: label, role: role).rawValue }
+        return (a["keys"].map { Safety.risk(keys: $0, role: role, label: label, draft: draft, title: a["title"], dialog: a["dialog"]) } ?? Safety.risk(of: label, role: role, draft: draft, dialog: a["dialog"])).rawValue
+    }
+    FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: risks)) ?? Data())
+    exit(0)
 }
 
 let app = NSApplication.shared

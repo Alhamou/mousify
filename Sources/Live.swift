@@ -25,7 +25,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
     private let lock = NSLock()
 
     func connect(apiKey: String, system: String, tools: [[String: Any]]) {
-        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
+        let url = URL(string: Config.apiBase.replacingOccurrences(of: "http", with: "ws", options: .anchored) + "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
         var req = URLRequest(url: url)
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         let t = session.webSocketTask(with: req)
@@ -34,8 +34,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
         t.resume()
         let setup: [String: Any] = ["setup": [
             "model": "models/\(Config.model)",
-            "generationConfig": Config.thinking.map { ["responseModalities": ["AUDIO"], "thinkingConfig": ["thinkingLevel": $0]] as [String: Any] }
-                ?? ["responseModalities": ["AUDIO"]],
+            "generationConfig": ["responseModalities": ["AUDIO"]].merging(Config.thinking.map { ["thinkingConfig": ["thinkingLevel": $0]] } ?? [:]) { $1 } as [String: Any],
             "systemInstruction": ["parts": [["text": system]]],
             "tools": tools,
             "inputAudioTranscription": (Config.vocabulary.isEmpty ? [:] : ["customVocabulary": Config.vocabulary]) as [String: Any],
@@ -66,7 +65,7 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
     func sendText(_ text: String, turnComplete: Bool) {
         send(["clientContent": ["turns": [["role": "user", "parts": [["text": text]]]], "turnComplete": turnComplete]])
     }
-    func sendToolResponses(_ responses: [[String: Any]]) {
+    func sendToolResponses(_ responses: [[String: Any]], wait: Bool) {      // after a question the model ends its turn by itself
         send(["toolResponse": ["functionResponses": responses]])
     }
 
@@ -120,7 +119,9 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
             onReady?()
         }
         if let u = m["usageMetadata"] as? [String: Any] {   // before turnComplete, so the task total includes it
-            onUsage?(u["promptTokenCount"] as? Int ?? 0, u["responseTokenCount"] as? Int ?? 0)
+            // the list by kind is what is billed, the total is up to three times as high (Google on its forum, December 2026)
+            let read = (u["promptTokensDetails"] as? [[String: Any]] ?? []).reduce(0) { $0 + ($1["tokenCount"] as? Int ?? 0) }
+            onUsage?(read > 0 ? read : u["promptTokenCount"] as? Int ?? 0, u["responseTokenCount"] as? Int ?? 0)
         }
         if let va = m["voiceActivity"] as? [String: Any], let type = va["type"] as? String {
             onVoice?(type == "ACTIVITY_START")
