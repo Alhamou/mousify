@@ -225,10 +225,10 @@ enum Screen {
         return nil
     }
 
-    /// After a click/Enter in a browser: wait for navigation to start and the page to finish loading (max ~6 s).
-    static func waitForPage(_ app: NSRunningApplication, previousURL: String?) {
+    /// After a click/Enter in a browser: wait for navigation to start and the page to finish loading (max `timeout` s).
+    static func waitForPage(_ app: NSRunningApplication, previousURL: String?, timeout: TimeInterval = 6) {
         let start = Date(); var sawChange = false
-        while Date().timeIntervalSince(start) < 6 {
+        while Date().timeIntervalSince(start) < timeout {
             guard let win = AX.window(app), let web = AX.webArea(in: win) else { return }   // not a browser
             let loaded = (AX.attr(web, "AXLoaded") as? Bool) ?? true
             let url = (AX.attr(web, "AXURL") as? URL)?.absoluteString

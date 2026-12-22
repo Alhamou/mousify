@@ -11,6 +11,7 @@ final class UIModel: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var heard = ""
     @Published var status = ""
+    @Published var understood = ""          // the model's reading of the request, shown under what was heard
     @Published var message: Message?
     @Published var level: Float = 0
     @Published var typing = false
@@ -206,11 +207,19 @@ struct PanelView: View {
     }
 
     private var heardLine: some View {
-        Text(UIModel.rtl(m.heard))
-            .font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.75))
-            .lineLimit(2).multilineTextAlignment(.leading)
-            .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 540)
-            .background(Capsule().fill(ink.opacity(0.85)))
+        VStack(alignment: .leading, spacing: 3) {
+            Text(UIModel.rtl(m.heard))
+                .font(.system(size: 16, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                .lineLimit(2).multilineTextAlignment(.leading)
+            if !m.understood.isEmpty && m.phase == .working {   // what it understood, before it acts: a wrong reading can be stopped
+                Text("→ " + m.understood)
+                    .font(.system(size: 12, weight: .regular)).foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .environment(\.layoutDirection, .leftToRight)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: 540)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(ink.opacity(0.85)))
     }
 
     private func card(_ msg: UIModel.Message) -> some View {
