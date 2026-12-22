@@ -379,7 +379,8 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
     this.open = new Promise((ok, no) => {
       const ws = this.ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent', { headers: { 'x-goog-api-key': KEY } });
       ws.binaryType = 'arraybuffer';
-      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, outputAudioTranscription: {}, contextWindowCompression: { triggerTokens: 20000, slidingWindow: { targetTokens: 8000 } } } });
+      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, inputAudioTranscription: {}, outputAudioTranscription: {},
+        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 850, prefixPaddingMs: 120 }, turnCoverage: 'TURN_INCLUDES_ONLY_ACTIVITY' }, contextWindowCompression: { triggerTokens: 20000, slidingWindow: { targetTokens: 8000 } } } });
       ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.count(m.usageMetadata); if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.queue.push(m); this.wake?.(); } };
       ws.onclose = e => { this.queue.push({ closed: `${e.code} ${e.reason}` }); this.wake?.(); no(new Error(`${e.code} ${e.reason}`.slice(0, 300))); };
       ws.onerror = () => {};
