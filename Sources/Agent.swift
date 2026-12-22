@@ -764,7 +764,8 @@ final class Agent {
                     "Look at the screen: if it is done, make the same call again. If not, do it now, or say plainly that it isn't done.")
         }
         if c.name == "answer", isQuestion, acted > 0 || callLog.contains("read_page"), let m = map {
-            let names = Agent.names(in: intent), known = names.isEmpty ? [] : Names.sounds(shown + "\n" + (c.args["text"] as? String ?? ""))
+            let names = Agent.names(in: intent), read = Set("\(shown) \(c.args["text"] ?? "")".split(whereSeparator: \.isWhitespace)).joined(separator: " ")
+            let known = names.isEmpty ? [] : Names.sounds(read)
             if !names.isEmpty, names.allSatisfy({ !known.contains(Names.sound($0)) }), warned.insert("about something else").inserted {
                 let shut = unopened(m), place = shut.isEmpty ? "" : " (behind \(shut.prefix(4).joined(separator: ", "))?)"
                 return ("about something else", "The user asked about \(names.joined(separator: " ")), and that name was on none of the screens you looked at. If your answer is about something else, don't give it: " +
