@@ -266,7 +266,7 @@ struct PanelView: View {
                     .help(L("Stop the task", "أوقف المهمة")).accessibilityLabel(L("Stop the task", "أوقف المهمة"))
                     .transition(.scale.combined(with: .opacity))
             } else {
-                Button { m.onMic?() } label: { Image(systemName: m.micOn ? "mic.fill" : "mic").font(.system(size: 13, weight: .semibold)) }
+                Button { m.onMic?() } label: { Image(systemName: m.micOn ? "mic.fill" : "mic").font(.system(size: 13, weight: .semibold)).id(m.micOn).transaction { $0.animation = nil } }     // a symbol that changes shape needs Metal, which a Mac in the cloud lacks
                     .buttonStyle(RoundButton(fill: m.micOn ? .white : .white.opacity(0.12), ink: m.micOn ? ink : .white))
                     .help(micHelp).accessibilityLabel(micHelp)
                     .transition(.scale.combined(with: .opacity))
