@@ -61,8 +61,8 @@ function eyes() {
       const passive = PASSIVE.has(it.role);
       if (it.label && !it.label.startsWith('icon')) for (let j = items.length - 1; j >= Math.max(0, items.length - 4); j--) {
         const o = items[j]; if (o.label !== it.label) continue;
-        const dy = Math.abs(o.y - it.y), apart = Math.max(o.r.left, it.r.left) - Math.min(o.r.right, it.r.right);
-        if (!((it.link && it.link === o.link) || holds(o.r, it.r) || holds(it.r, o.r) || (passive !== PASSIVE.has(o.role) && (dy < 8 || (dy < 44 && apart < 60))))) continue;
+        const dx = Math.max(o.r.left, it.r.left) - Math.min(o.r.right, it.r.right), dy = Math.max(o.r.top, it.r.top) - Math.min(o.r.bottom, it.r.bottom);
+        if (!((it.link && it.link === o.link) || holds(o.r, it.r) || holds(it.r, o.r) || (passive !== PASSIVE.has(o.role) && (Math.abs(o.y - it.y) < 8 || (dy < 16 && dx < 60))))) continue;
         if (!passive && PASSIVE.has(o.role)) { items[j] = it; chains[j] = [...chain]; }
         return;
       }
@@ -88,17 +88,16 @@ function eyes() {
     // look-alikes get the name of the row or card they are in
     const same = {};
     items.forEach((it, i) => { if (!PASSIVE.has(it.role)) (same[it.role + it.label] ||= []).push(i); });
-    const title = (i, from, to) => {
-      const near = items.slice(from, to).filter((o, k) => from + k !== i && o.label.length > 1 && o.label !== items[i].label && !o.label.startsWith('icon'));
-      const h = near.find(o => o.role === 'h') || near.find(o => o.role === 'link'); if (h) return h.label;
-      const texts = near.filter(o => o.role === 'text').map(o => o.label), first = texts[0] || near[0]?.label;
-      return first && first.length <= 12 && texts.length > 1 ? first + ' ' + texts[1] : first;
-    };
     const place = (i, all) => {
+      let texts = '';
       for (const b of [...chains[i]].reverse()) {
         const [from, to] = spans[b]; if (to - from > 60 || all.some(k => k !== i && k >= from && k < to)) break;
-        const t = title(i, from, to); if (t) return t.slice(0, 40);
+        const near = items.slice(from, to).filter((o, k) => from + k !== i && o.label.length > 1 && o.label !== items[i].label && !o.label.startsWith('icon'));
+        const h = near.find(o => o.role === 'h') || near.find(o => o.role === 'link'); if (h) return h.label.slice(0, 40);
+        const t = near.filter(o => o.role === 'text').map(o => o.label), first = t[0] || near[0]?.label;
+        if (!texts && first) texts = first.length <= 12 && t.length > 1 ? first + ' ' + t[1] : first;
       }
+      if (texts) return texts.slice(0, 40);
       for (let j = i - 1; j >= Math.max(0, i - 6); j--) { if (all.includes(j)) break; if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) return items[j].label.slice(0, 40); }
       return '';
     };

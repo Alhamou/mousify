@@ -235,12 +235,13 @@ final class Walker {
         let isFocused = focused.map { CFEqual($0, it.el) } ?? false
         let passive = Screen.passive.contains(it.role)
         if !it.label.isEmpty, !it.label.hasPrefix("icon"), let j = items.indices.suffix(4).last(where: { k in
-            let o = items[k], dy = abs(o.rect.midY - it.rect.midY)
+            let o = items[k]
             guard o.label == it.label else { return false }
             if link != nil, links[k] == link { return true }
             if o.rect.insetBy(dx: -3, dy: -3).contains(it.rect) || it.rect.insetBy(dx: -3, dy: -3).contains(o.rect) { return true }
-            let apart = max(o.rect.minX, it.rect.minX) - min(o.rect.maxX, it.rect.maxX)      // the gap between them, below 0 when one is under the other
-            return passive != Screen.passive.contains(o.role) && (dy < 8 || dy < 44 && apart < 60)
+            // the gaps between them, below 0 where they overlap: a caption is in the same row, or close to its field
+            let dx = max(o.rect.minX, it.rect.minX) - min(o.rect.maxX, it.rect.maxX), dy = max(o.rect.minY, it.rect.minY) - min(o.rect.maxY, it.rect.maxY)
+            return passive != Screen.passive.contains(o.role) && (abs(o.rect.midY - it.rect.midY) < 8 || dy < 16 && dx < 60)
         }) {
             if !passive, Screen.passive.contains(items[j].role) {                            // the control stays
                 items[j] = Item(id: j + 1, role: it.role, label: it.label, value: it.value, marks: it.marks, rect: it.rect, el: it.el)
@@ -278,18 +279,18 @@ final class Walker {
     }
 
     private func place(_ i: Int, _ lookAlikes: Set<Int>) -> String {
-        func title(_ range: Range<Int>) -> String? {
-            let near = range.filter { $0 != i && items[$0].label.count > 1 && items[$0].label != items[i].label && !items[$0].label.hasPrefix("icon") }.map { items[$0] }
-            if let h = near.first(where: { $0.role == "h" }) ?? near.first(where: { $0.role == "link" }) { return h.label }
-            let texts = near.filter { $0.role == "text" }.map(\.label)
-            guard let first = texts.first ?? near.first?.label else { return nil }
-            return first.count <= 12 && texts.count > 1 ? first + " " + texts[1] : first                    // "#1042 Dana Rahal"
-        }
-        for box in chains[i].reversed() {
+        var texts = ""
+        for box in chains[i].reversed() {                                     // from the smallest box outwards, up to the next look-alike
             let inside = spans[box]
             if inside.count > 60 || inside.contains(where: { $0 != i && lookAlikes.contains($0) }) { break }
-            if let t = title(inside) { return String(t.prefix(40)) }
+            let near = inside.filter { $0 != i && items[$0].label.count > 1 && items[$0].label != items[i].label && !items[$0].label.hasPrefix("icon") }.map { items[$0] }
+            if let h = near.first(where: { $0.role == "h" }) ?? near.first(where: { $0.role == "link" }) { return String(h.label.prefix(40)) }
+            let t = near.filter { $0.role == "text" }.map(\.label)
+            if texts.isEmpty, let first = t.first ?? near.first?.label {
+                texts = first.count <= 12 && t.count > 1 ? first + " " + t[1] : first                       // "#1042 Dana Rahal"
+            }
         }
+        if !texts.isEmpty { return String(texts.prefix(40)) }
         // a flat list: the text just before it, when no look-alike comes in between
         for j in stride(from: i - 1, through: max(0, i - 6), by: -1) {
             if lookAlikes.contains(j) { break }
