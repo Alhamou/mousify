@@ -10,6 +10,7 @@
 It uses the screen, the keyboard and the pointer: leave the Mac alone until it ends. Safari is the default browser.
 """
 import argparse
+import glob
 import hashlib
 import json
 import os
@@ -156,6 +157,19 @@ class Runner:
             w.writeframes(sound)
         return path
 
+    def crash(self, signal):
+        """Where the app crashed, from the report that macOS writes a moment later."""
+        reports = lambda: sorted(glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Mousify*.ips")), key=os.path.getmtime)
+        t0 = time.time() - 5
+        self.until(lambda: reports() and os.path.getmtime(reports()[-1]) > t0, 10)
+        if not reports():
+            return f"\ncrashed with signal {-signal}, no report"
+        with open(reports()[-1], encoding="utf-8") as f:
+            f.readline()
+            body = json.load(f)
+        images, frames = body.get("usedImages", []), next((t for t in body.get("threads", []) if t.get("triggered")), {}).get("frames", [])
+        return f"\ncrashed with signal {-signal}:" + "".join(f"\n   {images[x['imageIndex']].get('name', '?')}  {x.get('symbol', hex(x['imageOffset']))}" for x in frames[:40])
+
     def play(self, s):
         opt, lab = self.opt, serve.lab
         script = None if opt.brain else Script(s)
@@ -169,7 +183,7 @@ class Runner:
         try:
             p = subprocess.run([opt.bin, *(["--audio", self.speech(s.say[0])] if opt.spoken else ["--text", " || ".join(s.say)]), "--exit"], env=env, timeout=(90 if opt.brain else 60) * len(s.say),
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            log = p.stdout.decode(errors="replace")
+            log = p.stdout.decode(errors="replace") + ("" if p.returncode >= 0 else self.crash(p.returncode))
         except subprocess.TimeoutExpired as e:
             log = (e.stdout or b"").decode(errors="replace") + "\n(timed out)"
         records = []

@@ -70,6 +70,8 @@ enum Engine: String, CaseIterable {
     }
     /// Whether the model looks at pictures itself; for Live, Eyes does (Look.swift).
     var sees: Bool { self != .live }
+    /// Whether it thinks before it acts. The others are quick to act and quick to call it done.
+    var thinks: Bool { self == .flash }
     var symbol: String {
         switch self { case .live: return "bolt"; case .flash: return "brain"; case .gpt: return "sparkles" }
     }

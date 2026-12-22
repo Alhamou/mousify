@@ -170,7 +170,7 @@ enum Look {
 }
 
 /// The Live engine hears well, but it can't tell where something is on a picture, and starts to talk about it instead of working on.
-/// So the Smart engine's model looks at the picture, once and for one question, and Live gets what it saw as text.
+/// So a small, quick model looks at the picture, once and for one question, and Live gets what it saw as text.
 enum Eyes {
     static let prompt = """
     You are the eyes of an assistant that operates a Mac. You get one small picture cut out of its screen, and a question. Answer with:
@@ -184,8 +184,8 @@ enum Eyes {
     static let answer: [String: Any] = ["type": "object", "required": ["seen"], "properties": [
         "seen": ["type": "string"], "point": ["type": "array", "items": ["type": "integer"], "minItems": 2, "maxItems": 2]]]
 
-    /// The response to a `look`, and the tokens it took.
-    static func look(at p: Look.Picture, _ question: String) -> (told: [String: Any], read: Int, wrote: Int) {
+    /// The response to a `look`; the place it is about, from 0 to 1000 across and down; and the tokens it took.
+    static func look(at p: Look.Picture, _ question: String) -> (told: [String: Any], at: CGPoint?, read: Int, wrote: Int) {
         let t0 = Date(), words = p.words
         let picture: [String: Any] = ["inlineData": ["mimeType": "image/jpeg", "data": p.jpeg.base64EncodedString()], "mediaResolution": ["level": "media_resolution_low"]]
         let text = "\(p.about)\nQUESTION: \(question)" + (words.isEmpty ? "" : "\nwords:\n\(words)")
@@ -195,18 +195,17 @@ enum Eyes {
             "generationConfig": ["responseMimeType": "application/json", "responseSchema": answer, "thinkingConfig": ["thinkingLevel": "low"]] as [String: Any],
         ]
         guard let key = Config.apiKey(), let data = try? JSONSerialization.data(withJSONObject: body), let got = ask(data, key) ?? ask(data, key) else {
-            return (["error": "nobody could look at the picture just now: go by the text of the screen"], 0, 0)
+            return (["error": "nobody could look at the picture just now: go by the text of the screen"], nil, 0, 0)
         }
         let used = got["usageMetadata"] as? [String: Any] ?? [:], parts = ((got["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] ?? []
         let read = used["promptTokenCount"] as? Int ?? 0, wrote = (used["candidatesTokenCount"] as? Int ?? 0) + (used["thoughtsTokenCount"] as? Int ?? 0)
         let json = parts.filter { $0["thought"] as? Bool != true }.compactMap { $0["text"] as? String }.joined()
         guard let say = json.data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any], let seen = say["seen"] as? String, !seen.isEmpty else {
-            return (["error": "the picture couldn't be read: go by the text of the screen"], read, wrote)
+            return (["error": "the picture couldn't be read: go by the text of the screen"], nil, read, wrote)
         }
-        var told: [String: Any] = ["result": p.about, "seen": seen]
-        if !p.isSheet, let at = say["point"] as? [NSNumber], at.count == 2 { told["point"] = "x=\(at[1].intValue) y=\(at[0].intValue)" }
-        Log.d("  👁 \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(seen.prefix(300)) \(told["point"] ?? "")")
-        return (told, read, wrote)
+        let yx = p.isSheet ? nil : say["point"] as? [NSNumber], at = yx?.count == 2 ? CGPoint(x: yx![1].intValue, y: yx![0].intValue) : nil
+        Log.d("  👁 \(Int(Date().timeIntervalSince(t0) * 1000)) ms: \(seen.prefix(300)) \(at.map { "at \($0)" } ?? "")")
+        return (["result": p.about, "seen": seen], at, read, wrote)
     }
 
     private static func ask(_ body: Data, _ key: String) -> [String: Any]? {

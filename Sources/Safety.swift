@@ -76,6 +76,14 @@ enum Safety {
     static let wayOut = ["cancel", "close", "back", "no", "x", "keep ", "no, ", "don't ", "go back", "not now", "never mind",
                          "إلغاء", "الغاء", "رجوع", "لا", "إغلاق", "ليس الآن", "تراجع", "لا، ", "الاحتفاظ "]
 
+    /// Buttons that close a notice or dialog without agreeing to it.
+    static func closes(_ label: String) -> Bool {
+        let l = label.lowercased().trimmingCharacters(in: .whitespaces)
+        return !l.hasPrefix("skip to") && closers.contains { l == $0 || l.hasPrefix($0 + " ") }
+    }
+    private static let closers = ["close", "dismiss", "reject", "decline", "deny", "no thanks", "no, thanks", "not now", "later", "skip", "only necessary", "necessary only", "x", "×", "✕", "✖",
+                                  "icon:close", "icon:x", "إغلاق", "اغلاق", "رفض", "لا شكرا", "لا، شكرا", "ليس الآن", "لاحقا", "لاحقاً", "تخطي", "schließen", "ablehnen", "alle ablehnen", "nur notwendige", "nein danke", "später"]
+
     static func risk(keys combo: String, focused label: String = "") -> Risk {
         let c = combo.lowercased().replacingOccurrences(of: " ", with: "")
         let alias = ["command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "opt": "alt"]

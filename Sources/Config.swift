@@ -38,7 +38,7 @@ enum Config {
     /// The log and the task records go here; the live tests (tools/live) use a folder of their own.
     static let logDir = URL(fileURLWithPath: env["MOUSIFY_LOG_DIR"] ?? NSHomeDirectory() + "/Library/Logs", isDirectory: true)
     /// What looks at pictures for the Live engine (Eyes in Look.swift).
-    static var eyesModel: String { env["MOUSIFY_EYES_MODEL"] ?? "gemini-3.8-flash" }
+    static var eyesModel: String { env["MOUSIFY_EYES_MODEL"] ?? "gemini-3.5-flash-lite" }
     /// Where Gemini is; the live tests answer on this Mac instead, with a scripted model.
     static var apiBase: String { env["MOUSIFY_API_BASE"] ?? "https://generativelanguage.googleapis.com" }
     static let maxSteps = 25

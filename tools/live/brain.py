@@ -107,12 +107,12 @@ def report(results, opt):
         groups.setdefault(r["id"].split("-")[0], []).append(r["ok"])
     print("\n" + "  ".join(f"{g} {sum(v)}/{len(v)}" for g, v in groups.items()))
     n = max(1, len(results))
-    tokens = {k: sum(c["tokens"][k] for r in results for c in r["records"]) for k in ("in", "cached", "out", "heard", "spoken")}
+    tokens = {k: sum(c["tokens"].get(k, 0) for r in results for c in r["records"]) for k in ("in", "cached", "out", "heard", "spoken")}
     price, eyes = PRICES.get(opt.model, (0, 0, 0)), {k: sum(c.get("eyes", {}).get(k, 0) for r in results for c in r["records"]) for k in ("looks", "ms", "in", "out")}
     cost = ((tokens["in"] - tokens["cached"]) * price[0] + tokens["cached"] * price[1] + tokens["out"] * price[2]) / 1e6
     if not opt.scripted:
         cost += (tokens["heard"] * (SOUND[0] - price[0]) + tokens["spoken"] * (SOUND[1] - price[2])) / 1e6
-        look = PRICES.get(opt.eyes or "gemini-3.8-flash", (0, 0, 0))
+        look = PRICES.get(opt.eyes or "gemini-3.5-flash-lite", (0, 0, 0))
         eyes["cost"] = (eyes["in"] * look[0] + eyes["out"] * look[2]) / 1e6
         cost += eyes["cost"]
     model = [c["model"] for r in results for c in r["records"] if c.get("model")]
@@ -136,7 +136,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("ids", nargs="*", help="scenarios or groups (default: all)")
     ap.add_argument("--model", default="script", help="a Gemini model: *live* models over the Live API, the others over generateContent")
-    ap.add_argument("--eyes", help="Live models: what looks at the pictures for them (default: gemini-3.8-flash)")
+    ap.add_argument("--eyes", help="Live models: what looks at the pictures for them (default: gemini-3.5-flash-lite)")
     ap.add_argument("--thinking", help="thinking level (default: low for generateContent, none for Live)")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--repeat", type=int, default=1)

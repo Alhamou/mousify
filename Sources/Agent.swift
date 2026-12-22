@@ -86,6 +86,11 @@ final class Agent {
     private var carriedOn = false              // work: this task already survived one dropped connection
     private var askedModel: Date?              // work: when the model got something to think about, nil once it has reacted
     private var pages: Set<String> = []        // work: the pages this request has been to
+    private var request = ""                   // work: the user's words
+    private var away = ""                      // work: what is scrolled away, as the model was told
+    private var acted = 0                      // work: actions of the running task that worked
+    private var warned: Set<String> = []       // work: objections that are made only once per task
+    private var stuck = false                  // work: the last thing the model heard was a refusal or an error
 
     init(ui: UIModel, cursor: GhostCursor, panel: PanelController) {
         self.ui = ui; self.cursor = cursor; self.panel = panel
@@ -165,7 +170,7 @@ final class Agent {
             let m = refreshMap(send: false)
             var ctx = ""
             if let m {
-                if m.hash != lastSentHash { ctx = m.text + Screen.glance(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
+                if m.hash != lastSentHash { ctx = told(m) + "\n\n"; lastSentHash = m.hash } else { ctx = "(screen unchanged)\n\n" }
             }
             live?.sendText(ctx + "COMMAND (typed" + (UIModel.isArabic(text) ? "" : ", in English: answer in English") + "): " + text, turnComplete: true)
             askedModel = Date()
@@ -353,7 +358,7 @@ final class Agent {
             guard taskActive, let m = refreshMap(send: false) else { return }
             Log.d("  (carrying on in a new session)")
             lastSentHash = m.hash
-            live?.sendText(m.text + Screen.glance(m) + "\n\nThe connection dropped in the middle of a request. Go on from this screen; don't repeat what is done.\n"
+            live?.sendText(told(m) + "\n\nThe connection dropped in the middle of a request. Go on from this screen; don't repeat what is done.\n"
                 + (intent.isEmpty ? "" : "goal: \(intent)\n") + (doneWhen.isEmpty ? "" : "done when: \(doneWhen)\n")
                 + (trace.isEmpty ? "" : "done so far: \(trace.joined(separator: " → "))\n") + "COMMAND: " + command, turnComplete: true)
             askedModel = Date()
@@ -400,6 +405,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
+        request = ""; acted = 0; warned = []; stuck = false
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -471,7 +477,7 @@ final class Agent {
         let nudge = "(You ended your turn without calling any function, so the user saw nothing. Handle the request now " +
             "with function calls: answer for a question, actions for a command, done if nothing is needed.)"
         if taskActive {
-            if steps == 0 && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); askedModel = Date(); return }
+            if (steps == 0 || stuck) && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); askedModel = Date(); return }
             if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) } }
             if talked { endCall = asks ? "ask" : "answer"; guards.append("talked"); lastResult = "you \(asks ? "asked" : "answered"): \(s)" }
             endTask(asks ? "asked" : finishedByModel ? "done" : "turn complete", recycle: !asks)
@@ -501,13 +507,23 @@ final class Agent {
 
     // MARK: - screen (work)
 
+    /// What a picture shows, for a model that doesn't see (Eyes).
+    private func eyes(_ picture: Look.Picture, _ question: String) -> (words: [String: Any], at: CGPoint?) {
+        let (told, at, read, wrote) = Eyes.look(at: picture, question)
+        tokensIn += read; tokensOut += wrote
+        return (told, at)
+    }
+
+    /// The screen as the model gets it: what is visible, and the names of what is scrolled away.
+    private func told(_ m: ScreenMap) -> String { away = Screen.glance(m); return m.text + away }
+
     @discardableResult
     private func refreshMap(send: Bool) -> ScreenMap? {
         guard let app = Screen.targetApp() else { return nil }
         let m = Screen.build(app)
         map = m
         if send, m.hash != lastSentHash {
-            live?.sendText(m.text + Screen.glance(m), turnComplete: false)
+            live?.sendText(told(m), turnComplete: false)
             lastSentHash = m.hash
             Log.d("screen → \(app.localizedName ?? "?"): \(m.items.count) items, \(m.text.count / 4) tok, \(m.buildMs) ms")
         }
@@ -563,8 +579,9 @@ final class Agent {
             var result = firstResult
             settle = max(settle, s)
             if result["error"] == nil, let line = describe(c) { trace.append(line) }
+            if result["error"] == nil, s != .none { acted += 1 }
             if ["answer", "ask", "done"].contains(c.name) || userDeclined {
-                terminal = true; endCall = userDeclined ? "declined" : c.name
+                terminal = true; endCall = userDeclined ? "declined" : lastResult.hasPrefix("you answered") ? "answer" : c.name
                 if c.name == "ask" {
                     askResponse = response(c, ["result": "shown to the user. Wait for their reply: call no function until they answer."])
                 }
@@ -604,12 +621,13 @@ final class Agent {
             let look = still ? newLook() : nil, icon = lastItem?.label == "icon" ? lastItem : nil
             var name = seen?.isSheet == true ? atPress?.called ?? "" : ""                                       // what the model saw in that icon
             if let look {
-                r["look"] = "it looks different now" + (Engine.current.sees ? ": see the picture" : "")
-                if Engine.current.sees { last["picture"] = look.jpeg; seen = look }
+                r["look"] = "it looks different now"
+                if Engine.current.sees { r["look"] = "it looks different now: see the picture"; last["picture"] = look.jpeg; seen = look }
+                else if let now = eyes(look, "«\(atPress?.called ?? target)» was just clicked here. What shows now what that did: what is chosen, filled, open or written there?").words["seen"] { r["look"] = "it looks different now: \(now)" }
                 Log.d("  👁 it looks different now (\(look.jpeg.count / 1024) KB)")
             }
             if let m, m.hash != lastSentHash {
-                r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0
+                r["screen"] = told(m); lastSentHash = m.hash; unchangedRun = 0
                 if still, look == nil, lastItem != nil {      // it was scrolled to, or the browser changed something of its own
                     pressedInVain = lastItem?.el
                     r["warning"] = "about the click itself: " + noEffect
@@ -646,11 +664,13 @@ final class Agent {
         // keep the goal in front of the model on every step (long tasks can push the request out of its context)
         if !intent.isEmpty, var last = responses.popLast() {
             var r = last["response"] as? [String: Any] ?? [:]
-            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + " | step \(steps)/\(Config.maxSteps)"
+            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
             last["response"] = r
             responses.append(last)
         }
         guard gen == sessionGen else { return }
+        said = ""                                       // what it said before a step is not the answer
+        stuck = (responses.last?["response"] as? [String: Any])?["error"] != nil
         live?.sendToolResponses(responses, wait: false)
         askedModel = Date()
     }
@@ -664,7 +684,7 @@ final class Agent {
     private func noteUnderstanding(_ c: LiveSession.Call) {
         let a = c.args
         func str(_ k: String) -> String { (a[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-        if steps == 1 { cue = Agent.questionCue(DispatchQueue.main.sync { ui.heard }) }
+        if steps == 1 { request = DispatchQueue.main.sync { ui.heard }; cue = Agent.questionCue(request) }
         if intent.isEmpty, !str("intent").isEmpty {
             intent = str("intent"); Log.d("  💡 \(intent)")
             let shown = intent
@@ -690,6 +710,14 @@ final class Agent {
                     "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, " +
                     "by name. If you now know the exact item, put it in target and call again.")
         }
+        if let front = notice(before: c), warned.insert("closes the tab").inserted {
+            return ("closes the tab", "Something is open on the page itself: \(front). When the user says to close «هالشباك», «هي» or «the window», they mean that: close it there, " +
+                    "without agreeing to anything. Only if they mean the whole tab, make the same call again.")
+        }
+        if ["answer", "ask"].contains(c.name), UIModel.isArabic(request), let text = c.args["text"] as? String, !UIModel.isArabic(text),
+           text.split(whereSeparator: { !$0.isLetter }).filter({ $0.count > 1 }).count > 2, warned.insert("wrong language").inserted {
+            return ("wrong language", "The user speaks Arabic. Write it in Syrian Arabic and call \(c.name) again.")
+        }
         if c.name == "done", isQuestion, steps > 1, refusals < 2 {     // done as the only call = chatter / "not for me"
             refusals += 1
             return ("done on a question",
@@ -697,6 +725,26 @@ final class Agent {
                     "with what you found (say plainly if you could not find it or are not sure), or ask.")
         }
         return nil
+    }
+
+    /// «سكّر هالشباك» means the notice on the page, not the tab behind it. What is open there, when the call would close the tab.
+    private func notice(before c: LiveSession.Call) -> String? {
+        let combo = (c.args["combo"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: ""), label = (c.args["label"] as? String ?? "").lowercased(), said = request.lowercased()
+        guard let m = map, m.tree.page != nil, combo == "cmd+w" || c.name == "click" && ["close window", "close tab"].contains(label),
+              !["tab", "تاب", "تبويب", "page", "صفحة", "safari", "سفاري", "chrome", "كروم", "browser", "متصفح"].contains(where: said.contains) else { return nil }
+        return m.tree.dialog.map { "«\($0)»" } ?? m.items.first { ["btn", "link"].contains($0.role) && m.tree.isInPage($0) && Safety.closes($0.label) }?.name
+    }
+
+    /// What else on the page fits the user's words as well as the item the model picked: «طلب سامر» with two of them in the list.
+    private func rivals(of it: Item, in m: ScreenMap) -> [String] {
+        func name(_ label: String, _ place: String) -> String { place.isEmpty ? label : "\(label) · \(place)" }
+        let twins = !it.place.isEmpty, plain = NSRegularExpression.escapedPattern(for:)
+        var others = m.items.filter { $0.role == it.role && (twins ? $0.label == it.label : $0.place.isEmpty) }.map { name($0.label, $0.place) }
+        if let r = try? NSRegularExpression(pattern: twins ? "\(it.role) \"\(plain(it.label))\"[^,]*? in \"([^\"]+)\"" : "\(it.role) \"([^\"]+)\"") {
+            others += r.matches(in: away, range: NSRange(away.startIndex..., in: away)).compactMap { Range($0.range(at: 1), in: away) }.map { twins ? name(it.label, String(away[$0])) : String(away[$0]) }
+        }
+        let same = Names.rivals(of: name(it.label, it.place), among: others, said: request)
+        return it.role == "link" && same.count > 3 ? [] : same           // a list of results on what they asked for: the first is as good as any
     }
 
     /// finish=true ends the task without looking at the screen again. Refuse it where that hides the result.
@@ -709,9 +757,13 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
-        if c.name == "click", !reacts(within: 0.7), newLook() == nil {
-            return ("no effect", "Not finished yet: " + noEffect)
+        if !Engine.current.thinks, acted > 1 {
+            return ("several steps", "Not finished yet: after several steps look at the new screen first. Then go on, or end with done.")
         }
+        guard c.name == "click" else { return nil }
+        guard let now = reaction(within: 0.7) else { return newLook() == nil ? ("no effect", "Not finished yet: " + noEffect) : nil }
+        if let d = now.tree.dialog, map?.tree.dialog == nil { return ("a dialog opened", "Not finished: a dialog opened, «\(d)». Look at it and go on.") }
+        if now.items.contains(where: { $0.role == "mitem" }), map?.items.contains(where: { $0.role == "mitem" }) == false { return ("a menu opened", "Not finished: a menu opened. Look at it and go on.") }
         return nil
     }
 
@@ -726,16 +778,17 @@ final class Agent {
             "click it once more: the second click uses the real mouse."
     }
 
-    /// Whether the click that was just made shows an effect, within a moment.
-    private func reacts(within seconds: TimeInterval) -> Bool {
-        guard let before = atPress else { return true }
+    /// The screen once the click that was just made shows an effect; nil when it doesn't within that time.
+    private func reaction(within seconds: TimeInterval) -> ScreenMap? {
+        guard let before = atPress else { return map }
         let end = Date().addingTimeInterval(seconds)
         repeat {
             usleep(90_000)
-            guard let app = Screen.targetApp() else { return true }
-            if Screen.build(app).gist(whole: before.whole) != before.gist { return true }
+            guard let app = Screen.targetApp() else { return map }
+            let now = Screen.build(app)
+            if now.gist(whole: before.whole) != before.gist { return now }
         } while Date() < end
-        return false
+        return nil
     }
 
     /// How sure the words alone make it that the user asked a question (the answer must be shown, not just a page opened).
@@ -815,6 +868,11 @@ final class Agent {
 
         case "done":
             finishedByModel = true
+            let aloud = said.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isQuestion, !aloud.isEmpty {        // a Live model that said the answer instead of showing it
+                lastResult = "you answered: " + aloud
+                DispatchQueue.main.async { self.ui.show(.answer, aloud) }
+            }
             if lastResult.isEmpty { lastResult = "done (\(steps - 1) actions)" }
             return (["result": "ok"], .none)
 
@@ -836,9 +894,13 @@ final class Agent {
             seen = picture
             Log.d("  👁 \(picture.about): \(picture.jpeg.count / 1024) KB")
             if !Engine.current.sees {
-                let (told, read, wrote) = Eyes.look(at: picture, a["question"] as? String ?? target)
-                tokensIn += read; tokensOut += wrote
-                return (told, .none)
+                var told = eyes(picture, a["question"] as? String ?? target)
+                if let at = told.at, let p = Look.point(at.x, at.y, on: picture, or: nil, page: nil) {      // what has an id is clicked by it: a small model is off by a little
+                    let there = m.items.filter { !Screen.passive.contains($0.role) && max($0.rect.width, $0.rect.height) < 200 && $0.rect.insetBy(dx: -8, dy: -8).contains(p) }
+                    if let it = there.min(by: { hypot($0.center.x - p.x, $0.center.y - p.y) < hypot($1.center.x - p.x, $1.center.y - p.y) }) { told.words["element"] = "\(it.id) \(it.name)" }
+                    else { told.words["point"] = "x=\(Int(at.x)) y=\(Int(at.y))" }
+                }
+                return (told.words, .none)
             }
             return (["result": picture.about, "picture": picture.jpeg].merging(picture.words.isEmpty ? [:] : ["words": picture.words]) { a, _ in a }, .none)
 
@@ -887,6 +949,12 @@ final class Agent {
             }
             let (found, why) = resolve(a, in: m)
             guard let found else { return (["error": why], .none) }
+            let same = rivals(of: found, in: m)
+            if !same.isEmpty, warned.insert("several fit").inserted {
+                guards.append("several fit"); Log.d("  ⛔ several fit: \(found.name), \(same)")
+                return (["error": "Wait: a word of the user's also fits \(same.prefix(3).map { "«\($0)»" }.joined(separator: ", ")). Is «\(found.label)\(found.place.isEmpty ? "" : " · " + found.place)» the only one that fits everything " +
+                    "they said (another word for it, a date, a price, first, last) or that MEMORY names? Then make the same call again. If not, don't pick one yourself: call ask and name them."], .none)
+            }
             let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))
             let dialog = m.tree.dialogText(around: found)
             let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
@@ -903,7 +971,7 @@ final class Agent {
             // pressed a moment ago and nothing happened: some controls only react to a real mouse
             let again = pressedInVain.map { CFEqual($0, it.el) } ?? false
             var how = through { Actions.click(it, double: double, right: right, real: again) }
-            if how == "pressed", ["menu", "toggle"].contains(it.role), !reacts(within: 0.45) { how = through { Actions.click(it, real: true) } }
+            if how == "pressed", ["menu", "toggle"].contains(it.role), reaction(within: 0.45) == nil { how = through { Actions.click(it, real: true) } }
             return (["result": "\(how) \(it.name)"], it.role == "link" || double ? .nav : .light)
 
         case "type_text":

@@ -119,6 +119,8 @@ class Script:
 
     def call(self, name, args, refuse=False):
         given = yield name, args
+        if not refuse and "make the same call again" in given.get("error", ""):      # it is sure
+            given = yield name, args
         if ("error" in given) != refuse:
             raise Lost(f"{name} {args.get('label', args.get('text', ''))}: {given.get('error', 'was not refused')}")
         return given
@@ -169,14 +171,14 @@ class Script:
         return word in json.dumps(self.tools.get(tool, {}))
 
     def do_click(self, st):
-        more = {k: True for k in ("double", "right") if st.get(k)}
+        more, refuse = {k: True for k in ("double", "right", "finish") if st.get(k)}, bool(st.get("refuse"))
         known = not isinstance(st["on"], int) and norm(st["on"]) in self.away and norm(st.get("near")) in self.away
         if self.knows("click", "near") and known and not self.spot(st["on"], st.get("near"), st.get("role")):
             near = {"near": st["near"]} if st.get("near") else {}               # known to be further down: no need to scroll first
-            yield from self.call("click", {"label": st["on"], **near, **more})
+            yield from self.call("click", {"label": st["on"], **near, **more}, refuse)
             return
         it = yield from self.find(st["on"], st.get("near"), st.get("role"), st.get("n", 1))
-        yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more})
+        yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more}, refuse)
 
     def do_look(self, st):
         """A picture of everything without a name, or of the whole page; what is written on it must be readable, too."""
@@ -185,7 +187,7 @@ class Script:
         words = given.get("words", self.words)
         if not self.picture:
             raise Lost("look brought no picture")
-        if asking and (given.get("seen") != "what was asked" or st["page"] and given.get("point") != "x=750 y=250"):
+        if asking and (given.get("seen") != "what was asked" or st["page"] and given.get("point") != "x=750 y=250" and "element" not in given):
             raise Lost(f"what the eyes said got lost: {given}")
         if st["reads"] and words and not re.search(st["reads"], words):
             raise Lost(f"the words on the picture miss /{st['reads']}/: {words[:200]}")
@@ -260,13 +262,13 @@ class Script:
         b = yield from self.find(st["to"])
         yield from self.call("drag", {"id": a.id, "label": a.label, "to_id": b.id, "to_label": b.label})
 
-    def do_keys(self, st): yield from self.call("press_keys", {"combo": st["combo"]})
+    def do_keys(self, st): yield from self.call("press_keys", {"combo": st["combo"]}, bool(st.get("refuse")))
     def do_scroll(self, st): yield from self.call("scroll", {"direction": st["where"]})
     def do_show(self, st): yield from self.call("scroll_to", {"text": st["text"]})
     def do_wait(self, st): yield from self.call("wait", {"seconds": st["seconds"]})
     def do_open_app(self, st): yield from self.call("open_app", {"name": st["name"]})
     def do_quit_app(self, st): yield from self.call("quit_app", {"name": st["name"]})
-    def do_answer(self, st): yield "answer", {"text": st["text"]}
+    def do_answer(self, st): yield "answer", {"text": st["text"]}               # refused or not: `says` tells
     def do_ask(self, st): yield "ask", {"text": st["text"]}
     def do_done(self, st): yield "done", {}
 
