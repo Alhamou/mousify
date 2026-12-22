@@ -66,30 +66,37 @@ class Script:
         fresh = number not in self.players
         if fresh:
             self.players[number] = self.play(self.s.solve[min(number, len(self.s.solve) - 1)])
+            self.told = False             # whether it has said what it understood
         try:
             name, args = next(self.players[number]) if fresh else self.players[number].send(given)
         except StopIteration:
             name, args = "done", {}
-        if fresh:
-            last = self.s.solve[min(number, len(self.s.solve) - 1)][-1]["do"]
-            args = {**args, "intent": self.s.intent or self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done", "heard": self.s.say[number]}
-        self.requests.append({"scenario": self.s.id, "contents": body["contents"], "expect": {"name": name, "args": args}})
+        calls = args if name == "together" else [(name, args)]
+        if not self.told and name != "together":
+            last, self.told = self.s.solve[min(number, len(self.s.solve) - 1)][-1]["do"], True
+            calls = [(name, {**args, "intent": self.s.intent or self.s.say[number], "kind": "question" if last == "answer" else "action", "target": "as said", "done_when": "it is done", "heard": self.s.say[number]})]
+        self.requests.append({"scenario": self.s.id, "contents": body["contents"], "expect": {"name": calls[-1][0], "args": calls[-1][1]}})
         size = len(json.dumps(body, ensure_ascii=False))
-        return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}", "name": name, "args": args}}]}}],
+        return {"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"id": f"c{len(self.requests)}-{n}", "name": name, "args": args}} for n, (name, args) in enumerate(calls)]}}],
                 "usageMetadata": {"promptTokenCount": size // 4, "candidatesTokenCount": 30}}
 
     def eyes(self, body):
         """The Live engine gets no pictures: it asks about them, and is told what is there and where."""
         picture, ask = body["contents"][0]["parts"]
-        self.picture, self.words = base64.b64decode(picture["inlineData"]["data"]), ask["text"].partition("\nwords:\n")[2]
-        x, y = self.patch(*self.wanted) if self.wanted and "Where is" in ask["text"] else (750, 250)
-        return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps({"seen": "what was asked", "point": [y, x]})}]}}],
+        jpeg, again = base64.b64decode(picture["inlineData"]["data"]), "Where exactly" in ask["text"]       # a second look, at the part around the first point
+        if not again:
+            self.picture, self.words = jpeg, ask["text"].partition("\nwords:\n")[2]
+        x, y = self.patch(*self.wanted, part=jpeg if again else None) if self.wanted and "Where" in ask["text"] else (750, 250)
+        point = {} if again and not self.wanted else {"point": [y, x]}
+        return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps({"seen": "what was asked", **point})}]}}],
                 "usageMetadata": {"promptTokenCount": 500, "candidatesTokenCount": 20}}
 
     def read(self, contents):
         """Which command this is about, and the answer to our last call; keeps the newest screen."""
-        spoken, given, voices, past = "", {}, 0, 0
+        spoken, given, voices, past, self.answers = "", {}, 0, 0, []
         for turn in contents:
+            if any("functionResponse" in p for p in turn.get("parts", [])):
+                self.answers = [p["functionResponse"].get("response", {}) for p in turn["parts"] if "functionResponse" in p]       # to a turn of several calls
             for part in turn.get("parts", []):
                 text = part.get("text", "")
                 voices += part.get("inlineData", {}).get("mimeType", "").startswith("audio/")
@@ -213,9 +220,9 @@ class Script:
         yield from self.call("click", {"id": it.id, "label": st["name"]})
         self.wanted = None
 
-    def patch(self, want, n):
-        """Where the n-th patch of a colour is on the last picture, from 0 to 1000 across and down."""
-        rows = pixels(self.picture)
+    def patch(self, want, n, part=None):
+        """Where the n-th patch of a colour is on the last picture, or the one nearest to the middle of a `part` of it, from 0 to 1000 across and down."""
+        rows = pixels(part or self.picture)
         left = {(x, y) for y, row in enumerate(rows) for x, p in enumerate(row) if max(abs(a - b) for a, b in zip(p, want)) < 45}
         patches = []
         while left:
@@ -226,11 +233,11 @@ class Script:
                 near = {(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} & left
                 left -= near
                 todo += near
-            if len(patch) >= 40:
+            if len(patch) >= 15:
                 patches.append((sum(x for x, _ in patch) / len(patch), sum(y for _, y in patch) / len(patch)))
-        if len(patches) < n:
+        if len(patches) < (1 if part else n):
             raise Lost(f"only {len(patches)} patches of that colour on the picture")
-        x, y = sorted(patches)[n - 1]
+        x, y = min(patches, key=lambda p: abs(p[0] - len(rows[0]) / 2) + abs(p[1] - len(rows) / 2)) if part else sorted(patches)[n - 1]
         return round(1000 * x / len(rows[0])), round(1000 * y / len(rows))
 
     def do_fill(self, st):
@@ -242,6 +249,13 @@ class Script:
 
     def do_raw(self, st):
         yield from self.call(st["name"], st["args"], refuse=bool(st.get("refuse")))
+
+    def do_together(self, st):
+        """Several calls in one turn, as a model in a hurry makes them, and which of them Mousify must not carry out."""
+        yield "together", [(c["name"], c["args"]) for c in st["calls"]]
+        wrong = [c["args"].get("label", c["name"]) for c, given in zip(st["calls"], self.answers) if ("error" in given) != c["refuse"]]
+        if wrong or len(self.answers) != len(st["calls"]):
+            raise Lost(f"{wrong} went differently: {self.answers}")
 
     def do_choose(self, st):
         it = yield from self.find(st["on"])
@@ -293,7 +307,7 @@ class Script:
     def do_open_app(self, st): yield from self.call("open_app", {"name": st["name"]})
     def do_quit_app(self, st): yield from self.call("quit_app", {"name": st["name"]})
     def do_answer(self, st): yield "answer", {"text": st["text"]}               # refused or not: `says` tells
-    def do_ask(self, st): yield "ask", {"text": st["text"]}
+    def do_ask(self, st): yield "ask", {"text": st["text"]}                     # refused or not: how it ends tells
     def do_done(self, st): yield "done", {}
 
     def do_go(self, st):

@@ -93,6 +93,9 @@ final class Agent {
     private var worked = false                 // work: at least one of them has
     private var warned: Set<String> = []       // work: objections that are made only once per task
     private var shown = ""                     // work: everything the model got to read for this request
+    private var owed: [Step] = []              // work: calls of its own plan that never ran,
+    private var turns = 0                      // work: by the turn they were part of,
+    private var resumed: Set<Int> = []         // work: and the plans it went on with all the same
     private var stuck = false                  // work: the last thing the model heard was a refusal or an error
     private var lastChanges: (did: [String], at: Date) = ([], .distantPast)      // work: what the request before this one changed
 
@@ -115,6 +118,7 @@ final class Agent {
         ui.onSubmitText = { [weak self] t in self?.submitText(t) }
         ui.onTypingChanged = { [weak self] on in self?.panel.focusForTyping(on) }
         ui.device = ""
+        Look.warmUp()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.idleCheck() }
     }
 
@@ -218,6 +222,7 @@ final class Agent {
     func setPictures(_ on: Bool) {
         Look.wanted = on; ui.pictures = on
         if !taskActiveOnMain { closeSession(); if listening { ensureSession() } }
+        Look.warmUp()
         if on, !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
             ui.show(.info, L("Turn Mousify on under System Settings → Privacy & Security → Screen Recording, then open it again", "فعّل Mousify من System Settings ← Privacy & Security ← Screen Recording، وبعدين افتحه من جديد"), seconds: 15)
@@ -410,7 +415,7 @@ final class Agent {
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
         tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
-        request = ""; acted = 0; pending = false; worked = false; warned = []; stuck = false; shown = (map?.text ?? "") + away
+        request = ""; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
         DispatchQueue.main.async { self.ui.phase = .working }
     }
 
@@ -513,11 +518,15 @@ final class Agent {
 
     // MARK: - screen (work)
 
-    /// What a picture shows, for a model that doesn't see (Eyes).
+    /// What a picture shows, for a model that doesn't see (Eyes). On the picture of a wide page they point a little beside the thing:
+    /// so for a place they look twice, the second time from closer up.
     private func eyes(_ picture: Look.Picture, _ question: String) -> (words: [String: Any], at: CGPoint?) {
         let (told, at, read, wrote) = Eyes.look(at: picture, question)
         tokensIn += read; tokensOut += wrote
-        return (told, at)
+        guard let at, let (part, whole) = Look.closer(picture, at) else { return (told, at) }
+        let (_, exact, more, said) = Eyes.look(at: part, "\(question) It was seen near the middle of this part: \(told["seen"] ?? ""). Where exactly is it?")
+        tokensIn += more; tokensOut += said
+        return (told, exact.map(whole) ?? at)
     }
 
     /// The screen as the model gets it: what is visible, and the names of what is scrolled away.
@@ -554,9 +563,10 @@ final class Agent {
             return
         }
         if !taskActive { beginTask() }
+        turns += 1
         var responses: [[String: Any]] = []
         var settle: Settle = .none
-        var terminal = false
+        var terminal = false, failed = false
         var skipRest: String?
         var askResponse: [String: Any]?
         if calls.count > 12 { Log.d("  ⚠️ \(calls.count) calls in one turn: keeping the first 12") }
@@ -565,7 +575,8 @@ final class Agent {
             if cancelled || gen != sessionGen {
                 responses.append(response(c, ["error": "stopped by the user"])); continue
             }
-            if let why = skipRest { responses.append(response(c, ["error": why])); continue }
+            if skipRest == nil, failed, !Agent.stillFine(c) { skipRest = "skipped: an earlier call in this turn failed. Put that right first, then make this call again, too." }
+            if let why = skipRest { owe(c); responses.append(response(c, ["error": why])); continue }
             callLog.append(c.name)
             steps += 1
             if steps > Config.maxSteps {                // runaway model: end the task here
@@ -576,16 +587,19 @@ final class Agent {
             noteUnderstanding(c)
             if let refusal = refuse(c) {
                 Log.d("  ⛔ \(refusal.tag)"); guards.append(refusal.tag)
+                if refusal.tag.hasPrefix("first action") { owe(c) }             // nothing is wrong with the call itself
                 responses.append(response(c, ["error": refusal.message]))
-                skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then call again."
+                skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then make this call again, too."
                 continue
             }
             lastItem = nil; atPress = nil; before = nil
+            let objections = guards.count
             let (firstResult, s) = perform(c)
             var result = firstResult
             settle = max(settle, s)
             for k in ["page", "seen", "words"] { if let t = result[k] as? String { shown += "\n" + t } }
-            if result["error"] == nil, let line = describe(c) { trace.append(line) }
+            if result["error"] == nil, let line = describe(c) { trace.append(line); madeUp(by: c) }
+            if result["error"] != nil, Agent.changing.contains(c.name), !guards.dropFirst(objections).contains(where: { $0.hasPrefix("already") }) { failed = true }     // what is on already needs no click
             if result["error"] == nil, s != .none {
                 acted += 1
                 if ["open_url", "open_app", "quit_app"].contains(c.name) { worked = true } else if Agent.changing.contains(c.name) { pending = true }      // the first three say themselves whether it went well
@@ -681,7 +695,9 @@ final class Agent {
         if !intent.isEmpty, var last = responses.popLast() {
             var r = last["response"] as? [String: Any] ?? [:]
             let lost = !Names.numbers(request).isSubset(of: Names.numbers("\(intent) \(doneWhen)"))      // a date or a price that isn't in its goal gets lost on the way
-            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + (lost ? " | in the user's words: «\(request)»" : "") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
+            let missing = r["error"] == nil ? stillOwed() : []
+            r["task"] = "goal: \(intent)" + (doneWhen.isEmpty ? "" : " | done when: \(doneWhen)") + (lost ? " | in the user's words: «\(request)»" : "") +
+                (missing.isEmpty ? "" : " | NOT DONE YET: \(missing.prefix(3).map(\.line).joined(separator: ", "))") + " | step \(steps)/\(Config.maxSteps)" + (UIModel.isArabic(request) ? " | answer in Syrian Arabic" : "")
             last["response"] = r
             responses.append(last)
         }
@@ -743,6 +759,9 @@ final class Agent {
                         ". Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.")
             }
         }
+        if c.name == "ask", acted == 0, !callLog.contains("read_page"), let line = codeOnPage(for: c.args["text"] as? String ?? ""), warned.insert("the page says it").inserted {
+            return ("the page says it", "Before you ask: the page itself says «\(line)». If that is what you need, use it. If not, make the same call again.")
+        }
         if c.name == "open_url", let to = Browser.address(c.args["url"] as? String ?? "") {
             // a hasty model just makes the same call again, so for a question it has to look twice before it is let go
             let shut = map.map(unopened) ?? [], tries = guards.filter { $0 == "leaves the page" }.count, most = isQuestion && !Engine.current.thinks ? 2 : 1
@@ -774,6 +793,7 @@ final class Agent {
             }
         }
         if c.name == "answer", isQuestion, let why = onlyPart() { return ("only a part", why) }
+        if ["answer", "done"].contains(c.name), let left = leftOut() { return ("left out", left) }
         if ["answer", "done"].contains(c.name), let left = notTakenBack() { return ("the wrong one", left) }
         if c.name == "done", isQuestion, steps > 1, refusals < (kind == "action" && worked ? 1 : 2) {     // done as the only call = chatter / "not for me"
             refusals += 1
@@ -786,16 +806,85 @@ final class Agent {
 
     /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it. Asked once per request. (What a search engine finds has no such order.)
     private func onlyPart() -> String? {
-        guard Agent.most(request), map?.url?.range(of: "://(www\\.)?(google|bing|duckduckgo|ecosia)\\.", options: .regularExpression) == nil, let r = shown.range(of: Agent.goesOn, options: .regularExpression),
-              !trace.contains(where: { $0.range(of: "sort|ترتيب|رتب|فرز|next|more|التالي|المزيد", options: [.regularExpression, .caseInsensitive]) != nil }), warned.insert("only a part").inserted else { return nil }
-        return "The list goes on behind «\(shown[r].trimmingCharacters(in: CharacterSet(charactersIn: " \"\n")))», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first " +
-            "(a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again."
+        let inOrder = "sort|ترتيب|رتب|فرز"
+        guard Agent.most(request), let m = map, m.url?.range(of: "://(www\\.)?(google|bing|duckduckgo|ecosia)\\.", options: .regularExpression) == nil,
+              !trace.contains(where: { $0.range(of: inOrder + "|next|more|التالي|المزيد", options: [.regularExpression, .caseInsensitive]) != nil }) else { return nil }
+        let sort = m.items.first { ["select", "menu", "combo", "btn"].contains($0.role) && $0.label.range(of: inOrder, options: [.regularExpression, .caseInsensitive]) != nil }
+        let next = shown.range(of: Agent.goesOn, options: .regularExpression).map { "behind «\(shown[$0].trimmingCharacters(in: CharacterSet(charactersIn: " \"\n")))»" }
+        guard let rest = next ?? (sort != nil && away.contains("BELOW") && !callLog.contains("read_page") ? "further down" : nil), warned.insert("only a part").inserted else { return nil }
+        return "The list goes on \(rest), and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first " +
+            "(\(sort.map { "\($0.id) \($0.name)" } ?? "a sort list or button, a column title")), or look at the rest, too. Only if it is the right one of all of them, make the same call again."
     }
     static func most(_ said: String) -> Bool {
-        let t = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        let t = Names.bare(said)
         return t.range(of: "(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\\b", options: .regularExpression) != nil
     }
     static let goesOn = "(?m)(^|[\" ])(Next( page| results)?|(Show|Load|See|View) more( results| products)?|More results|(الصفحة )?التالية|التالي|(عرض|شوف|إظهار|تحميل) المزيد|Nächste( Seite)?|Mehr (anzeigen|laden)) ?[›»→>]?(\"|$)"
+
+    /// A call that changes something, by what it is about: what is clicked or typed, and where.
+    private struct Step { let verb: String, what: String, into: String, place: String, turn: Int
+        var line: String { (verb == "type" ? "" : verb + " ") + "«\(what.prefix(60))»" + (into.isEmpty ? "" : " into «\(into.prefix(60))»") + (place.isEmpty ? "" : " of «\(place)»") }
+    }
+
+    private func step(_ c: LiveSession.Call, on it: Item?) -> Step? {
+        func said(_ k: String) -> String { (c.args[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+        let label = said("label").isEmpty ? it?.label ?? "" : said("label"), place = said("near").isEmpty ? it?.place ?? "" : said("near")
+        let verbs = ["click": ("click", label), "drag": ("drag", label), "type_text": ("type", said("text")), "press_keys": ("press", said("combo")),
+                     "open_url": ("open", said("url")), "open_app": ("open", said("name")), "quit_app": ("quit", said("name"))]
+        guard let (verb, what) = verbs[c.name], !what.isEmpty else { return nil }
+        return Step(verb: verb, what: what, into: verb == "type" ? label : "", place: place, turn: turns)
+    }
+
+    /// The model planned this call, and it never ran, because one before it in the same turn was refused or failed. A fast model forgets
+    /// it and goes on: the flights were found, but both ways and for no day. So it is kept until it is made up for.
+    /// `sure`: it was tried, and has to be done another way.
+    private func owe(_ c: LiveSession.Call, sure: Bool = false) {
+        let id = Agent.number(c.args["id"])
+        guard let s = step(c, on: map?.items.first { Double($0.id) == id }) else { return }
+        owed.removeAll { $0.line == s.line }; owed.append(s)
+        if sure { resumed.insert(turns) }
+    }
+
+    /// The same button or field now, or the day picked instead of typed: that makes up for it.
+    private func madeUp(by c: LiveSession.Call) {
+        guard let now = step(c, on: lastItem) else { return }
+        let did = [now.what, now.into].filter { !$0.isEmpty } + (c.args["submit"] as? Bool == true ? ["return", "enter"] : [])
+        owed.removeAll { old in
+            guard old.place.isEmpty || now.place.isEmpty || Names.alike(old.place, now.place),
+                  did.contains(where: { Names.alike(old.what, $0) }) || old.verb == "type" && now.verb == "type" && !now.into.isEmpty && Names.alike(old.into, now.into) else { return false }
+            resumed.insert(old.turn); return true
+        }
+    }
+
+    /// What is missing from a plan that the model did go on with. One that it gave up says nothing.
+    private func stillOwed() -> [Step] {
+        let text = Names.bare(map?.text ?? "")
+        owed.removeAll { $0.verb == "type" && text.contains(Names.bare($0.what)) }          // it is there all the same
+        return owed.filter { resumed.contains($0.turn) }
+    }
+
+    /// Asked once, before the request ends.
+    private func leftOut() -> String? {
+        let missing = stillOwed()
+        guard acted > 0, !missing.isEmpty, warned.insert("left out").inserted else { return nil }
+        return "Part of your own plan never happened, because a call before it had failed: \(missing.prefix(4).map(\.line).joined(separator: ", ")). If the request needs it, do it now, and after it again what depends on it (a search, for example). " +
+            "If it doesn't, or if that is done by now, make the same call again."
+    }
+
+    /// What still makes sense in a turn after one of its calls has failed: to look, to ask, to fill in another field. Not to press "Send", or to say that it's done.
+    private static func stillFine(_ c: LiveSession.Call) -> Bool {
+        if c.name == "type_text" { return c.args["submit"] as? Bool != true && c.args["finish"] as? Bool != true && (c.args["label"] ?? c.args["id"]) != nil }
+        return !changing.contains(c.name) && !["answer", "done"].contains(c.name)
+    }
+
+    /// «طبّق كود الخصم», and the model wants to ask for the code: the line of the page that has one, and the user's own word for it.
+    private func codeOnPage(for question: String) -> String? {
+        let about = Names.stems(question).intersection(Names.stems(request))
+        guard !about.isEmpty, let m = map, m.tree.page != nil else { return nil }
+        return Screen.readPage(m.app).split(separator: "\n").map(String.init).first {
+            $0.count < 200 && $0.range(of: "\\b([A-Z]{2,}[0-9]+|[0-9]+[A-Z]{2,}|[A-Z]{5,})[A-Z0-9]*\\b", options: .regularExpression) != nil && !Names.stems($0).isDisjoint(with: about)
+        }
+    }
 
     /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too. Asked once, before the request ends.
     private func notTakenBack() -> String? {
@@ -803,13 +892,13 @@ final class Agent {
         return "The user took back what you did before (\(lastChanges.did.suffix(3).joined(separator: ", "))). Does it still hold, like a wrong item in the cart or a switch? Then undo it now. If it is undone, or there is nothing to undo, make the same call again."
     }
     static func corrects(_ said: String) -> Bool {
-        let t = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        let t = Names.bare(said)
         return t.range(of: "(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\\b(i meant?|not (that|this)|wrong)\\b", options: .regularExpression) != nil
     }
 
     /// Whether an answer says that something was done: «ضفتها عالسلة», "Added it".
     static func claims(_ text: String) -> Bool {
-        let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
+        let t = Names.bare(text)
         let verbs = "تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت"
         return t.range(of: "(^|[^ء-ي])(?<!ما )(\(verbs))(لك|لو|لها|ها|و|هن)?($|[^ء-ي])", options: .regularExpression) != nil
             || t.range(of: "^(done\\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\\b)", options: .regularExpression) != nil
@@ -825,7 +914,7 @@ final class Agent {
 
     /// Whether an answer or a question says that something can't be found: «مو موجود», "I don't see it".
     static func misses(_ text: String) -> Bool {
-        let t = text.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? text
+        let t = Names.bare(text)
         return t.range(of: "(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|" +
                        "\\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))", options: .regularExpression) != nil
     }
@@ -847,7 +936,7 @@ final class Agent {
 
     /// «طفي …», "turn … off": which way the user wants a switch. nil when that isn't said, or both are.
     static func wish(_ said: String) -> String? {
-        let s = said.lowercased().applyingTransform(.stripDiacritics, reverse: false) ?? said
+        let s = Names.bare(said)
         func has(_ arabic: String, _ english: String) -> Bool { s.range(of: "(^|[^ء-ي])[وف]?(\(arabic))(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(\(english))\\b", options: .regularExpression) != nil }
         let off = has("طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري", "(turn|switch)\\b.*\\boff|disable|deactivate"), on = has("شغل|شغلي|فعل|فعلي|ضوي", "(turn|switch)\\b.*\\bon|enable|activate")
         return off == on ? nil : off ? "off" : "on"
@@ -889,6 +978,7 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
+        if let left = leftOut() { return ("left out", "Not finished yet: " + left) }
         if let left = notTakenBack() { return ("the wrong one", "Not finished yet: " + left) }
         if lastItem?.label == "icon" {
             return ("an icon without a name", "Not finished yet: that icon has no name. See what it did first.")
@@ -1137,8 +1227,15 @@ final class Agent {
                 it = found
                 if Screen.pressable.contains(found.role), found.role != "select", found.role != "combo" {        // keys on a button go nowhere, and a space presses it
                     let fields = m.items.filter { Screen.typed.contains($0.role) && $0.label.lowercased().contains(found.label.lowercased()) }
-                    guard fields.count == 1 else { return (["error": "\(found.name) takes no text: click it first, then choose or type in what opens"], .none) }
+                    guard fields.count == 1 else { owe(c, sure: true); return (["error": "\(found.name) takes no text: click it first, then choose or type in what opens"], .none) }
                     it = fields[0]
+                } else if ["text", "h"].contains(found.role), !AX.inText(found.el) {                             // a caption: its field stands beside or below it
+                    let next = beside(found, in: m)
+                    guard let next, Screen.fields.contains(next.role), next.label.isEmpty || Names.alike(next.label, found.label) || Names.alike(next.place, found.label) else {
+                        owe(c, sure: true)
+                        return (["error": "\(found.name) is only a caption and takes no text." + (next.map { " Next to it is \($0.id) \($0.name): " + (Screen.fields.contains($0.role) ? "type there, if that is the right one" : "click that first, then choose or type in what opens") } ?? "")], .none)
+                    }
+                    it = next
                 }
             } else if let m = map, m.tree.page != nil, let focus = AX.attr(AX.appElement(m.app), kAXFocusedUIElementAttribute).map({ $0 as! AXUIElement }), !AX.takesText(focus) {
                 let fields = m.items.filter { Screen.typed.contains($0.role) && m.tree.isInPage($0) && !$0.marks.contains("disabled") }       // the page would swallow it
@@ -1356,12 +1453,20 @@ final class Agent {
         return (nil, "nothing is called «\(want)» on this page" + (close.isEmpty ? "" : ". Close to it: " + close.joined(separator: ", ")))
     }
 
-    /// «1F» on the seating plan, «Beirut» on the map: the model names a thing on a picture by the picture's id. Where that is,
-    /// from 0 to 1000 across and down, the eyes can tell.
+    /// The control that a caption belongs to: the nearest one beside or below it.
+    private func beside(_ it: Item, in m: ScreenMap) -> Item? {
+        func gap(_ r: CGRect) -> CGFloat { max(0, r.minX - it.rect.maxX, it.rect.minX - r.maxX) + max(0, r.minY - it.rect.maxY, it.rect.minY - r.maxY) }
+        return m.items.filter { !Screen.passive.contains($0.role) && $0.rect.maxY > it.rect.minY + 4 && gap($0.rect) < 60 && m.tree.isInPage($0) == m.tree.isInPage(it) }.min { gap($0.rect) < gap($1.rect) }
+    }
+
+    /// «1F» on the seating plan, «Beirut» on the map: the model names a thing on a picture, by the picture's id or after a look at
+    /// the whole page. Where that is, from 0 to 1000 across and down, the eyes can tell.
     private func drawnPlace(_ a: [String: Any], in m: ScreenMap) -> CGPoint? {
-        guard Look.on, !Engine.current.sees, a["x"] == nil, let what = a["label"] as? String, !what.isEmpty, let id = Agent.number(a["id"]),
-              let it = m.items.first(where: { Double($0.id) == id && $0.role == "img" }), !it.label.lowercased().contains(what.lowercased()), !what.hasPrefix("photo"), m.tree.pick(what) == nil,
-              let picture = Look.take(it.id, page: false, of: m).0 else { return nil }
+        guard Look.on, !Engine.current.sees, a["x"] == nil, let what = a["label"] as? String, !what.isEmpty, m.tree.pick(what) == nil else { return nil }
+        let id = Agent.number(a["id"]), on = m.items.first { Double($0.id) == id && $0.role == "img" }
+        if let on { guard !on.label.lowercased().contains(what.lowercased()), !what.hasPrefix("photo") else { return nil } }
+        else { guard id == nil, seen?.isSheet == false, Screen.find(m.app, what, near: nil) == nil else { return nil } }
+        guard let picture = Look.take(on?.id, page: on == nil, of: m).0 else { return nil }
         seen = picture
         return eyes(picture, "Where is «\(what)»?").at
     }

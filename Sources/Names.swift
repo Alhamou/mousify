@@ -40,8 +40,11 @@ enum Names {
     }()
     private static let prefixes = ["وال", "بال", "عال", "هال", "لل", "ال", "و", "ل", "ب", "ع", "ه"]
 
+    /// In lower case, without vowel signs, and «أرخص» as «ارخص» (`.stripDiacritics` would leave that hamza where it is).
+    static func bare(_ s: String) -> String { let low = s.lowercased(); return low.applyingTransform(.stripCombiningMarks, reverse: false) ?? low }
+
     static func sound(_ word: String) -> String {
-        var w = word.lowercased().folding(options: .diacriticInsensitive, locale: nil), s = ""
+        var w = bare(word), s = ""
         if UIModel.isArabic(w) { w = w.map { arabic[$0] ?? "" }.joined() } else { for (a, b) in latin { w = w.replacingOccurrences(of: a, with: b) } }
         for (i, c) in w.enumerated() where !"aeiou".contains(c) && (i == 0 || !"wy".contains(c)) && c != s.last { s.append(c) }
         return s.count > 2 && s.hasSuffix("h") ? String(s.dropLast()) : s           // Sarah, Abdullah
@@ -69,6 +72,23 @@ enum Names {
             for form in [w] + prefixes.filter(w.hasPrefix).map({ String(w.dropFirst($0.count)) }) { if let m = meaning[form] { all.insert(m) } }
         }
         return all
+    }
+
+    /// The words that say something, in every form they may stand in: «بالكود» is «كود», too.
+    static func stems(_ text: String) -> Set<String> {
+        var all: Set<String> = []
+        for w in bare(text).split(whereSeparator: { !$0.isLetter }).map(String.init) where !small.contains(w) {
+            all.formUnion([w] + prefixes.filter { w.hasPrefix($0) && w.count > $0.count + 2 }.map { String(w.dropFirst($0.count)) })
+        }
+        return all.filter { $0.count > 2 }
+    }
+
+    /// Whether two texts are about the same thing: «Berlin» and «Berlin (BER)», «15» or «15 March 2027» and «2027-03-15».
+    static func alike(_ a: String, _ b: String) -> Bool {
+        let p = bare(a), q = bare(b)
+        if p == q || min(p.count, q.count) > 2 && (p.contains(q) || q.contains(p)) { return true }
+        let x = sounds(a), y = sounds(b)
+        return !x.isEmpty && !y.isEmpty && (x.isSubset(of: y) || y.isSubset(of: x)) || x.intersection(y).filter { $0.first?.isNumber == true }.count > 1
     }
 
     static func numbers(_ text: String) -> Set<String> { sounds(text).filter { $0.first?.isNumber == true } }

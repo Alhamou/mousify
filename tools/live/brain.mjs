@@ -14,10 +14,12 @@ const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || 'script'
 const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25, PICTURES = P.tools.some(g => g.functionDeclarations.some(d => d.name === 'look'));
 const VOICE = env.BRAIN_VOICE, HOST = SCRIPTED ? BASE : 'https://generativelanguage.googleapis.com';
 const pause = ms => new Promise(r => setTimeout(r, ms));
+const [WIDE, HIGH] = (env.BRAIN_SIZE || '1280x660').split('x').map(Number);      // the part of the window that shows the page
+const bare = s => s.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');      // Names.bare: «أرخص» as «ارخص»
 
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
 
-function eyes(pictures) {
+function eyes(pictures, goesOn) {
   const PASSIVE = new Set(['text', 'img', 'h', 'row', 'cell', 'busy']), FIELD = new Set(['input', 'textarea', 'combo', 'select', 'slider', 'date', 'password']);
   const LEAF = new Set(['btn', 'menu', 'check', 'radio', 'tab', 'mitem', 'select', 'slider', 'input', 'date', 'password']);
   const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text', progressbar: 'busy' };
@@ -174,7 +176,7 @@ function eyes(pictures) {
   return {
     look() {
       now = collect('here');
-      const names = side => { const l = collect(side).items, c = l.filter(o => !PASSIVE.has(o.role) || o.role === 'h').filter(o => o.label && o.label !== 'icon').map(o => o.name); return c.length ? c.slice(0, 24).join(', ') + (c.length > 24 ? ', …' : '') : l.length ? 'only text' : ''; };
+      const names = side => { const l = collect(side).items, c = l.filter(o => !PASSIVE.has(o.role) || o.role === 'h').filter(o => o.label && o.label !== 'icon').map(o => o.name); const next = c.slice(24).find(n => goesOn.test(n)); return c.length ? [...c.slice(0, 24), ...(next ? ['…', next] : [])].join(', ') + (c.length > 24 ? ', …' : '') : l.length ? 'only text' : ''; };
       const f = document.activeElement;
       return { title: document.title, url: location.href, dialog: now.dialog, busy: now.busy, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
     },
@@ -263,9 +265,9 @@ class World {
   }
 
   /// Look.swift. `area` as it looks now (`trim`: without its empty margins); or, without one, a sheet with only the `plain` items, cut out and enlarged, each under its id
-  async snap(area, plain, about, trim) {
+  async snap(area, plain, about, trim, most = 1) {
     const shot = (await this.page.screenshot({ type: 'png' })).toString('base64'); this.easel ||= await (await browser.newContext()).newPage();
-    const [jpeg, dots, part] = await this.easel.evaluate(async ({ shot, plain, area, trim }) => {
+    const [jpeg, dots, part] = await this.easel.evaluate(async ({ shot, plain, area, trim, most }) => {
       const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob()), c = document.createElement('canvas'), g = c.getContext('2d');
       if (trim) {
         const w = area.w / 4 | 0, h = area.h / 4 | 0; c.width = w; c.height = h; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, w, h);
@@ -273,7 +275,7 @@ class World {
         const [xs, ys] = [0, 1].map(k => on.map(p => p[k])), low = l => l.reduce((a, b) => Math.min(a, b)), high = l => l.reduce((a, b) => Math.max(a, b));
         if (on.length) { const x = Math.max(0, 4 * low(xs) - 12), y = Math.max(0, 4 * low(ys) - 12); area = { x: area.x + x, y: area.y + y, w: Math.min(area.w, 4 * high(xs) + 16) - x, h: Math.min(area.h, 4 * high(ys) + 16) - y }; }
       }
-      if (area) { const k = Math.min(1, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
+      if (area) { const k = Math.min(most, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
         let x = 6, y = 0, row = 0; const at = [];
         for (const t of plain.slice(0, 40)) { const k = t.big ? Math.min(1, 230 / t.w, 150 / t.h) : Math.min(3, 60 / t.h, 200 / t.w), w = t.w * k, h = t.h * k; if (x + w > 760) { x = 6; y += row; row = 0; } at.push({ ...t, X: x, Y: y + 22, W: w, H: h }); x += Math.max(w, 36) + 12; row = Math.max(row, h + 30); }
         c.width = Math.max(...at.map(t => t.X + Math.max(t.W, 36))) + 6; c.height = y + row; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
@@ -281,10 +283,10 @@ class World {
       }
       const s = document.createElement('canvas'); s.width = 160; s.height = Math.max(1, 160 * c.height / c.width | 0); const q = s.getContext('2d'); q.drawImage(c, 0, 0, s.width, s.height);
       return [c.toDataURL('image/jpeg', 0.6).split(',')[1], [...q.getImageData(0, 0, s.width, s.height).data].filter((_, i) => i % 4 === 1), area];
-    }, { shot, plain, area, trim });
+    }, { shot, plain, area, trim, most });
     return { jpeg, dots, area: part, about };
   }
-  box(l, dx = 24, dy = 16) { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - dx), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - dy); return { x, y, w: Math.min(1280, Math.max(...l.map(i => i.x + i.w / 2)) + dx) - x, h: Math.min(660, Math.max(...l.map(i => i.y + i.h / 2)) + dy) - y }; }
+  box(l, dx = 24, dy = 16) { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - dx), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - dy); return { x, y, w: Math.min(WIDE, Math.max(...l.map(i => i.x + i.w / 2)) + dx) - x, h: Math.min(HIGH, Math.max(...l.map(i => i.y + i.h / 2)) + dy) - y }; }
   /// The item at a place of the picture `area`: what has an id is clicked by it.
   at({ x, y }, area) {
     const X = area.x + x / 1000 * area.w, Y = area.y + y / 1000 * area.h, far = i => Math.hypot(i.x - X, i.y - Y);
@@ -295,9 +297,16 @@ class World {
     const all = this.map.items, one = all[id - 1]; if (id && !one) return [{ error: `no element ${id} on the current screen` }, 0];
     const plain = whole || one ? [] : all.filter(i => i.label === 'icon' || i.label.startsWith('photo ')).map(i => ({ id: all.indexOf(i) + 1, x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h, big: i.label !== 'icon' }));
     const p = this.seen = one ? await this.around(one, `a picture of ${one.name}`) : plain.length ? await this.snap(null, plain, 'a sheet with everything on screen that has no name, each under its id')
-      : await this.snap({ x: 0, y: 0, w: 1280, h: 660 }, [], 'a picture of the page', true);
+      : await this.snap({ x: 0, y: 0, w: WIDE, h: HIGH }, [], 'a picture of the page', true);
     p.uid = one?.uid; if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(p.jpeg, 'base64'));
     return [{ result: p.about, picture: p.jpeg }, 0];
+  }
+  /// Look.closer: the part of the last picture around a place on it, enlarged, and how a place on that is written on the whole picture
+  async closer(at) {
+    const a = this.seen.area; if (Math.max(a.w, a.h) <= 600) return null;
+    const w = Math.min(480, a.w), h = Math.min(320, a.h), x = Math.max(a.x, Math.min(a.x + a.w - w, a.x + at.x / 1000 * a.w - w / 2)), y = Math.max(a.y, Math.min(a.y + a.h - h, a.y + at.y / 1000 * a.h - h / 2));
+    const p = await this.snap({ x, y, w, h }, [], 'a part of the page, enlarged', false, 2);
+    return [{ result: p.about, picture: p.jpeg }, q => ({ x: Math.round((x - a.x + q.x / 1000 * w) / a.w * 1000), y: Math.round((y - a.y + q.y / 1000 * h) / a.h * 1000) })];
   }
   /// Look.pair: before and after a click, side by side
   async pair(a, b, it) {
@@ -331,9 +340,9 @@ class World {
     switch (name) {
       case 'look': return this.picture(+a.id || 0, a.page);
       case 'click': {
-        const pic = LIVE && PICTURES && a.x === undefined && a.label && this.map.items[a.id - 1];                          // Agent.drawnPlace
-        if (pic?.role === 'img' && !/^photo/.test(a.label) && !pic.label.toLowerCase().includes(a.label.toLowerCase()) && !this.map.items.some(i => i.label.toLowerCase().includes(a.label.toLowerCase()))) {
-          const [p] = await this.picture(a.id), { at } = await see(p, `Where is «${a.label}»?`); if (at) a = { ...a, x: at.x, y: at.y };
+        const drawn = LIVE && PICTURES && a.x === undefined && a.label && !this.map.items.some(i => i.label.toLowerCase().includes(a.label.toLowerCase())), pic = this.map.items[a.id - 1];      // Agent.drawnPlace
+        if (drawn && (pic ? pic.role === 'img' && !/^photo/.test(a.label) : !a.id && this.seen?.area && (await js(x => __mousify.resolve(x), { label: a.label })).error)) {
+          const [p] = await this.picture(a.id, !pic), { at } = await see(p, `Where is «${a.label}»?`); if (at) a = { ...a, x: at.x, y: at.y };
         }
         if (a.x !== undefined && a.y !== undefined) {      // a place on the picture: a seat, a pin on a map
           const on = this.map.items[a.id - 1], p = this.seen, r = p?.area && (!on || !p.uid || p.uid === on.uid) ? p.area : on && { x: on.x - on.w / 2, y: on.y - on.h / 2, w: on.w, h: on.h };
@@ -361,6 +370,12 @@ class World {
           if (/^(btn|link|check|radio|menu|tab|mitem|toggle)$/.test(it.role)) {
             const fields = this.map.items.filter(i => /^(input|search|textarea|combo)$/.test(i.role) && i.label.toLowerCase().includes(it.label.toLowerCase())); if (fields.length !== 1) return [{ error: `${it.name} takes no text: click it first, then choose or type in what opens` }, 0];
             it = await js(x => __mousify.resolve(x), { label: fields[0].label }); if (it.error) return [it, 0];
+          } else if (/^(text|h)$/.test(it.role)) {                                                                   // a caption: its field stands beside or below it
+            const gap = o => Math.max(0, Math.abs(o.x - it.x) - (o.w + it.w) / 2) + Math.max(0, Math.abs(o.y - it.y) - (o.h + it.h) / 2);
+            const next = this.map.items.filter(o => !/^(text|img|h|row|cell|busy)$/.test(o.role) && o.y + o.h / 2 > it.y - it.h / 2 + 4 && gap(o) < 60).sort((p, q) => gap(p) - gap(q))[0], field = next && /^(input|textarea|search|combo|select|slider|date|password)$/.test(next.role);
+            if (!field || next.label && !alike(next.label, it.label) && !alike(next.place, it.label))
+              return [{ error: `${it.name} is only a caption and takes no text.${next ? ` Next to it is ${this.map.items.indexOf(next) + 1} ${next.name}: ${field ? 'type there, if that is the right one' : 'click that first, then choose or type in what opens'}` : ''}` }, 0];
+            it = await js(x => __mousify.resolve(x), { id: this.map.items.indexOf(next) + 1, label: next.label }); if (it.error) return [it, 0];
           }
           if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
           if (!gate(a.submit ? (/message|reply|comment|chat|compose|write|post|رسالة|رد|تعليق|اكتب/i.test(it.label) ? 2 : 1) : 0)) return [{ declined: true }, 0];
@@ -400,7 +415,7 @@ class World {
     if (c === 'cmd+r') await page.reload(); else if (c === 'cmd+[' || c === 'cmd+left') await page.goBack(); else if (c === 'cmd+]') await page.goForward();
     else if (c === 'cmd+t' || c === 'cmd+n') { await page.evaluate(() => Lab.put('hidden', true)); this.blank = true; } else if (c === 'cmd+l') { this.blank = true; this.away = true; }
     else if (c === 'cmd+w') { if (this.blank) this.blank = false; else { const np = await this.ctx.newPage(); this.watch(np); this.blank = true; await page.close(); } }
-    else if (/^cmd\+[=+-]$|^cmd\+shift\+=$/.test(c)) await page.setViewportSize({ width: /-/.test(c) ? 1500 : 1100, height: 660 });
+    else if (/^cmd\+[=+-]$|^cmd\+shift\+=$/.test(c)) await page.setViewportSize({ width: WIDE + (/-/.test(c) ? 220 : -180), height: HIGH });
     else {
       const K = { cmd: 'Meta', ctrl: 'Control', alt: 'Alt', option: 'Alt', shift: 'Shift', return: 'Enter', enter: 'Enter', escape: 'Escape', esc: 'Escape', tab: 'Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown', delete: 'Backspace', backspace: 'Backspace' };
       try { await page.keyboard.press(c.split('+').map(k => K[k] || k).join('+')); } catch { return [{ error: `unknown key ${c}` }, 0]; }
@@ -572,6 +587,12 @@ function sounds(text, spoken) {
   }
   return all;
 }
+/// Names.stems: «بالكود» is «كود», too; Names.alike: «15» or «15 March 2027» and «2027-03-15»
+const stems = text => new Set(bare(text).split(/\P{L}+/u).filter(w => w && !SMALL.has(w)).flatMap(w => [w, ...PREFIXES.filter(p => w.startsWith(p) && w.length > p.length + 2).map(p => w.slice(p.length))]).filter(w => w.length > 2));
+function alike(a, b) {
+  const p = bare(a), q = bare(b); if (p === q || Math.min(p.length, q.length) > 2 && (p.includes(q) || q.includes(p))) return true;
+  const x = [...sounds(a)], y = [...sounds(b)]; return !!x.length && !!y.length && (x.every(w => y.includes(w)) || y.every(w => x.includes(w))) || x.filter(w => /^\p{N}/u.test(w) && y.includes(w)).length > 1;
+}
 const numbers = text => [...sounds(text)].filter(w => /^\p{N}/u.test(w));
 const onlyDeed = said => { const all = said.toLowerCase().split(/\P{L}+/u).filter(Boolean), told = all.filter(w => !SMALL.has(w)); return told.length === 1 && (ARABIC_TEXT.test(told[0]) ? !told[0].startsWith('ال') && /(ها|ه|و|هن|هم)$/.test(told[0]) : /^(it|this|that|them)$/.test(all.at(-1))); };
 function rivals(chosen, others, said, twins) {
@@ -595,14 +616,14 @@ function questionCue(s) {
   return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
 }
 
-const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+const corrects = said => /(^|[^ء-ي])(قصدي|قصدت|(مو|مش) (هيك|هاد|هادا|هاي|هي)|غلط)($|[^ء-ي])|\b(i meant?|not (that|this)|wrong)\b/.test(bare(said));
 /// Agent.names: the names in the model's own words for a request
 const COMMON = new Set('monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december arabic english syrian safari mac internet'.split(' '));
 const namesIn = intent => intent.split(/\P{L}+/u).filter(Boolean).slice(1).filter(w => w.length > 2 && /^\p{Lu}/u.test(w) && w !== w.toUpperCase() && !COMMON.has(w.toLowerCase()));
 /// Agent.misses: does it say that something can't be found?
-const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+const misses = text => /(^|[^ء-ي])((مو|مش|مانو|ماهو|غير) (موجود|ظاهر|مبين|هون)|ما (لقيت|عم لاقي|بلاقي|شايف|عم شوف|بشوف|شفت|مبين)|وين (?!بدك|حابب|بتحب|تحب|بتريد|تريد))|\b(don't see|(can't|cannot|couldn't|could not) (see|find)|didn't find|not (found|visible|listed|here)|isn't (here|there|on))\b|(^|[.?!:,] *)where (?!do you want|would you like|should i (put|save|send|add|write))/.test(bare(text));
 /// Agent.most: about a whole list; Agent.goesOn: and there is more of it
-const most = said => /(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\b/.test(said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'));
+const most = said => /(^|[^ء-ي])(ال)?(ارخص|اغلى|اكبر|اصغر|اكتر|اكثر|اقل|اعلى|اسرع|احدث|اقدم|افضل|احسن|اطول|اقصر)($|[^ء-ي])|\b(cheapest|lowest|highest|most|least|biggest|largest|smallest|fastest|newest|oldest|best)\b/.test(bare(said));
 const GOES_ON = /(^|[" ])(Next( page| results)?|(Show|Load|See|View) more( results| products)?|More results|(الصفحة )?التالية|التالي|(عرض|شوف|إظهار|تحميل) المزيد|Nächste( Seite)?|Mehr (anzeigen|laden)) ?[›»→>]?("|$)/m;
 /// Agent.touches: buttons that do something to an item
 const TOUCHES = /^(icon:)?((not )?(starred|important)|star|like|follow|subscribe|archive|delete|remove|trash|add to|buy|send|post|publish|block|report|mute|pin|flag|spam|mark as)\b|^(حذف|[أا]رشفة|[إا]رسال|[إا]ضافة|[أا]ضف|شراء|نشر|كتم|حظر|تثبيت|متابعة$|اشتراك$|[إا]عجاب|نجمة|تمييز)/i;
@@ -616,13 +637,13 @@ function travels(said, url) {
 }
 /// Agent.wish: which way the user wants a switch
 function wish(said) {
-  const s = said.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC'), has = (ar, en) => new RegExp(`(^|[^ء-ي])[وف]?(${ar})(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(${en})\\b`).test(s);
+  const s = bare(said), has = (ar, en) => new RegExp(`(^|[^ء-ي])[وف]?(${ar})(لي|ها|ه|هن|و)?($|[^ء-ي])|\\b(${en})\\b`).test(s);
   const off = has('طفي|اطفي|عطل|عطلي|وقف|وقفي|سكر|سكري', '(turn|switch)\\b.*\\boff|disable|deactivate'), on = has('شغل|شغلي|فعل|فعلي|ضوي', '(turn|switch)\\b.*\\bon|enable|activate');
   return off === on ? null : off ? 'off' : 'on';
 }
 /// Agent.claims: does an answer say that something was done?
 function claims(text) {
-  const t = text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').normalize('NFC');
+  const t = bare(text);
   return /(^|[^ء-ي])(?<!ما )(تم|تمت|ضفت|اضفت|حطيت|بعتت|بعت|ارسلت|لغيت|الغيت|فتحت|اخترت|نقيت|شلت|حذفت|مسحت|غيرت|فعلت|شغلت|وقفت|سكرت|طفيت|كتبت|عبيت|رتبت|نزلت|حفظت|رجعت|حجزت|دفعت|جهزت|اجلت|نقلت|نسخت|عدلت|بدلت|طبقت|ارشفت)(لك|لو|لها|ها|و|هن)?($|[^ء-ي])/.test(t)
     || /^(done\b|(i |i've |i have )?(added|sent|deleted|removed|cancell?ed|opened|selected|chose|picked|turned|changed|saved|closed|played|paused|booked|paid)\b)/.test(t);
 }
@@ -638,12 +659,15 @@ function changes(a, b) {
   return said.join('; ');
 }
 
+/// Agent.stillFine: what makes sense in a turn after one of its calls has failed
+const stillFine = ({ name, args }) => name === 'type_text' ? !args.submit && !args.finish && (args.label ?? args.id) !== undefined : !CHANGING.has(name) && !['answer', 'done'].includes(name);
+
 class Agent {
   memory = [];
   constructor(world) { this.world = world; }
 
   async command(say, approve) {
-    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say, shown: '' };
+    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {}, pages: new Set(), acted: 0, pending: false, worked: false, warned: {}, stuck: false, request: say, shown: '', owed: [], turns: 0, resumed: new Set() };
     if (!this.brain) {
       this.brain = LIVE ? new Live() : new Flash(); this.sent = '';
       const note = this.memory.length && 'MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n');
@@ -676,26 +700,30 @@ class Agent {
   }
 
   async handle(calls, t, approve) {
-    const w = this.world, out = []; let settle = 0, skip = '';
+    const w = this.world, out = []; let settle = 0, skip = '', failed = false; t.turns++;
     for (const c of calls.slice(0, 12)) {
       const a = c.args, reply = r => out.push({ call: c, response: r }), short = Object.entries(a).filter(([k]) => !['intent', 'kind', 'done_when'].includes(k)).map(([k, v]) => `${k}=${String(v).slice(0, 60)}`).join(' ');
-      if (skip) { reply({ error: skip }); continue; }
+      if (!skip && failed && !stillFine(c)) skip = 'skipped: an earlier call in this turn failed. Put that right first, then make this call again, too.';
+      if (skip) { this.owe(c, t); reply({ error: skip }); continue; }
       t.calls.push(c.name); if (++t.steps > MAX_STEPS) { t.end = 'limit'; return; }
       for (const k of ['intent', 'kind', 'done_when']) if (!t[k] && a[k]) t[k] = String(a[k]).trim(); if (a.target) t.target = String(a.target);
       const question = t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind);
+      if (c.name === 'ask') t.page = w.blank ? '' : await w.page.evaluate(() => __mousify.read()).catch(() => '');
       const no = this.refuse(c, t, question);
-      if (no) { t.guards.push(no[0]); t.trail.push(`${c.name} ${short} ⛔ ${no[0]}`); reply({ error: no[1] }); skip = 'skipped: an earlier call in this turn was refused. Fix that first, then call again.'; continue; }
+      if (no) { t.guards.push(no[0]); t.trail.push(`${c.name} ${short} ⛔ ${no[0]}`); if (no[0].startsWith('first action')) this.owe(c, t); reply({ error: no[1] }); skip = 'skipped: an earlier call in this turn was refused. Fix that first, then make this call again, too.'; continue; }
       if (['answer', 'ask', 'done'].includes(c.name)) {
         const aloud = c.name === 'done' && question && t.aloud; t.end = aloud ? 'answer' : c.name;      // said instead of shown
         t.result = t.end === 'done' ? 'done' : `you ${t.end}ed: ${aloud || String(a.text || '').trim()}`; t.trail.push(`${c.name} ${a.text || ''}`);
         if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); await this.brain.rest(out); }
         return;
       }
-      w.last = null; w.before = null; const was = w.map; let [r, s] = await w.act(c.name, a, k => k < 2 || approve, it => this.several(it, t), (p, q) => this.brain.see(p, q)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; w.before = null; const was = w.map, objections = t.guards.length; let [r, s] = await w.act(c.name, a, k => k < 2 || approve, it => this.several(it, t), (p, q) => this.look(p, q)).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
       if (LIVE && r.picture) {
-        const { at, ...told } = await this.brain.see(r, a.question || t.target, !w.seen.area), there = at && w.at(at, w.seen.area); r = told;
+        const { at, ...told } = await this.look(r, a.question || t.target), there = at && w.at(at, w.seen.area); r = told;
         if (there) r.element = `${w.map.items.indexOf(there) + 1} ${there.name}`; else if (at) r.point = `x=${at.x} y=${at.y}`;
       }
+      if (r.error && CHANGING.has(c.name) && !t.guards.slice(objections).some(g => g.startsWith('already'))) { failed = true; if (/takes no text/.test(r.error)) this.owe(c, t, true); }
+      if (!r.error) this.madeUp(c, t);
       if (!r.error && s) { t.acted++; if (['open_url', 'open_app', 'quit_app'].includes(c.name)) t.worked = true; else if (CHANGING.has(c.name)) t.pending = true; }
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
@@ -708,6 +736,7 @@ class Agent {
         let left;
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
+          : (left = this.leftOut(t)) ? ['left out', 'Not finished yet: ' + left]
           : (left = this.notTakenBack(t)) ? ['the wrong one', 'Not finished yet: ' + left]
           : w.last?.label === 'icon' ? ['an icon without a name', 'Not finished yet: that icon has no name. See what it did first.']
           : LIVE && t.acted > 1 ? ['several steps', 'Not finished yet: after several steps look at the new screen first. Then go on, or end with done.']
@@ -742,8 +771,8 @@ class Agent {
       }
       if (icon && (look || !still) && !/^icon/.test(icon)) await w.page.evaluate(x => (window.__learned ||= []).push(x), { x: w.last.x, y: w.last.y, name: icon.toLowerCase().slice(0, 24) }).catch(() => {});
     }
-    const goal = numbers(`${t.intent} ${t.done_when}`), lost = numbers(t.request).some(n => !goal.includes(n));
-    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''}${lost ? ` | in the user's words: «${t.request}»` : ''} | step ${t.steps}/${MAX_STEPS}${ARABIC_TEXT.test(t.request) ? ' | answer in Syrian Arabic' : ''}`;
+    const goal = numbers(`${t.intent} ${t.done_when}`), lost = numbers(t.request).some(n => !goal.includes(n)), missing = end.error ? [] : this.stillOwed(t);
+    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''}${lost ? ` | in the user's words: «${t.request}»` : ''}${missing.length ? ` | NOT DONE YET: ${missing.slice(0, 3).map(o => o.line).join(', ')}` : ''} | step ${t.steps}/${MAX_STEPS}${ARABIC_TEXT.test(t.request) ? ' | answer in Syrian Arabic' : ''}`;
     t.stuck = !!end.error;
     this.brain.answer(out);
   }
@@ -759,6 +788,8 @@ class Agent {
       const m = this.world.map, away = !!m.glance, shut = unopened(m);
       const look = (shut.length || away) && once('did not look', `You say that it isn't there, but you have not looked yet. It may be ${shut.length ? `behind ${shut.slice(0, 4).join(', ')}${away ? ' or ' : ''}` : ''}${away ? 'further down' : ''}. Open the likeliest of them, or call read_page. If it isn't there either, tell the user what you did find.`); if (look) return look;
     }
+    const code = c.name === 'ask' && !t.acted && !t.calls.includes('read_page') && this.codeOnPage(c.args.text || '', t);
+    const says = code && once('the page says it', `Before you ask: the page itself says «${code}». If that is what you need, use it. If not, make the same call again.`); if (says) return says;
     const to = c.name === 'open_url' && address(c.args.url || '');
     if (to) {
       const here = /^https?:/.test(this.world.map.url || '') && new URL(this.world.map.url).hostname;
@@ -778,14 +809,43 @@ class Agent {
       const other = names.length && names.every(n => !known.has(sound(n))) && once('about something else', `The user asked about ${names.join(' ')}, and that name was on none of the screens you looked at. If your answer is about something else, don't give it: look where it may be${shut.length ? ` (behind ${shut.slice(0, 4).join(', ')}?)` : ''}, or say that you don't see it and name what is there instead. Only if the answer is right all the same, make the same call again.`); if (other) return other;
     }
     const part = c.name === 'answer' && question && this.onlyPart(t); if (part) return ['only a part', part];
-    const left = ['answer', 'done'].includes(c.name) && this.notTakenBack(t); if (left) return ['the wrong one', left];
+    const ends = ['answer', 'done'].includes(c.name), out = ends && this.leftOut(t); if (out) return ['left out', out];
+    const left = ends && this.notTakenBack(t); if (left) return ['the wrong one', left];
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < (t.kind === 'action' && t.worked ? 1 : 2)) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }
   /// «شو أرخص شي؟» is about the whole list, and what the model has read is only the first part of it.
   onlyPart(t) {
-    const more = most(t.request) && !/:\/\/(www\.)?(google|bing|duckduckgo|ecosia)\./.test(this.world.map.url || '') && t.shown.match(GOES_ON); if (!more || t.warned.part || t.trail.some(x => /^(click|type_text|open_url) .*(sort|ترتيب|رتب|فرز|next|more|التالي|المزيد)/i.test(x))) return null; t.warned.part = true;
-    return `The list goes on behind «${more[0].replace(/^[\s"]+|[\s"]+$/g, '')}», and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first (a sort list or button, a column title), or look at the rest, too. Only if it is the right one of all of them, make the same call again.`;
+    const m = this.world.map; if (!most(t.request) || t.warned.part || /:\/\/(www\.)?(google|bing|duckduckgo|ecosia)\./.test(m.url || '') || t.trail.some(x => /^(click|type_text|open_url) .*(sort|ترتيب|رتب|فرز|next|more|التالي|المزيد)/i.test(x))) return null;
+    const sort = m.items.find(i => /^(select|menu|combo|btn)$/.test(i.role) && /sort|ترتيب|رتب|فرز/i.test(i.label)), next = t.shown.match(GOES_ON);
+    const rest = next ? `behind «${next[0].replace(/^[\s"]+|[\s"]+$/g, '')}»` : sort && m.below && !t.calls.includes('read_page') ? 'further down' : null; if (!rest) return null; t.warned.part = true;
+    return `The list goes on ${rest}, and you have seen only the first part of it. For the cheapest, newest or most of all, put it in that order first (${sort ? `${m.items.indexOf(sort) + 1} ${sort.name}` : 'a sort list or button, a column title'}), or look at the rest, too. Only if it is the right one of all of them, make the same call again.`;
+  }
+  /// «طبّق كود الخصم», and the model wants to ask for the code: the line of the page that has one, and the user's own word for it
+  codeOnPage(question, t) {
+    const mine = stems(t.request), about = [...stems(question)].filter(w => mine.has(w));
+    return about.length && t.page.split('\n').find(l => l.length < 200 && /\b([A-Z]{2,}[0-9]+|[0-9]+[A-Z]{2,}|[A-Z]{5,})[A-Z0-9]*\b/.test(l) && about.some(w => stems(l).has(w)));
+  }
+  /// Agent.step, owe, madeUp, stillOwed, leftOut: calls of the model's own plan that never ran
+  step(c, it, t) {
+    const a = c.args, said = k => typeof a[k] === 'string' ? a[k].trim() : '', label = said('label') || it?.label || '', place = said('near') || it?.place || '';
+    const [verb, what] = { click: ['click', label], drag: ['drag', label], type_text: ['type', said('text')], press_keys: ['press', said('combo')], open_url: ['open', said('url')], open_app: ['open', said('name')], quit_app: ['quit', said('name')] }[c.name] || [];
+    const into = verb === 'type' ? label : ''; return what ? { verb, what, into, place, turn: t.turns, line: `${verb === 'type' ? '' : verb + ' '}«${what.slice(0, 60)}»${into ? ` into «${into.slice(0, 60)}»` : ''}${place ? ` of «${place}»` : ''}` } : null;
+  }
+  owe(c, t, sure) { const s = this.step(c, this.world.map.items[c.args.id - 1], t); if (!s) return; t.owed = [...t.owed.filter(o => o.line !== s.line), s]; if (sure) t.resumed.add(t.turns); }
+  madeUp(c, t) {
+    const now = this.step(c, this.world.last, t); if (!now) return; const did = [now.what, now.into, ...(c.args.submit ? ['return', 'enter'] : [])].filter(Boolean);
+    t.owed = t.owed.filter(o => !((!o.place || !now.place || alike(o.place, now.place)) && (did.some(d => alike(o.what, d)) || o.verb === 'type' && now.verb === 'type' && now.into && alike(o.into, now.into)) && t.resumed.add(o.turn)));
+  }
+  stillOwed(t) { const text = bare(this.world.map.text); t.owed = t.owed.filter(o => !(o.verb === 'type' && text.includes(bare(o.what)))); return t.owed.filter(o => t.resumed.has(o.turn)); }
+  leftOut(t) {
+    const missing = this.stillOwed(t); if (!t.acted || !missing.length || t.warned['left out']) return null; t.warned['left out'] = true;
+    return `Part of your own plan never happened, because a call before it had failed: ${missing.slice(0, 4).map(o => o.line).join(', ')}. If the request needs it, do it now, and after it again what depends on it (a search, for example). If it doesn't, or if that is done by now, make the same call again.`;
+  }
+  /// Agent.eyes: a place on a wide page is looked at a second time, from closer up
+  async look(p, question) {
+    const first = await this.brain.see(p, question, !this.world.seen.area), near = first.at && await this.world.closer(first.at); if (!near) return first;
+    const { at } = await this.brain.see(near[0], `${question} It was seen near the middle of this part: ${first.seen}. Where exactly is it?`); return { ...first, at: at ? near[1](at) : first.at };
   }
   /// «لا، قصدي البرو»: the wrong thing that was done for the request before has to go, too.
   notTakenBack(t) {
@@ -846,8 +906,8 @@ let ctx, world;
 for await (const line of createInterface({ input: process.stdin })) {
   const job = JSON.parse(line); let reply = { ok: true };
   if (job.goto) {
-    await ctx?.close(); ctx = await browser.newContext({ viewport: { width: 1280, height: 660 } });
-    await ctx.addInitScript(`window.__mousify = (${eyes})(${PICTURES});`); world = new World(ctx); world.watch(await ctx.newPage());
+    await ctx?.close(); ctx = await browser.newContext({ viewport: { width: WIDE, height: HIGH } });
+    await ctx.addInitScript(`window.__mousify = (${eyes})(${PICTURES}, ${GOES_ON});`); world = new World(ctx); world.watch(await ctx.newPage());
     ctx.on('page', p => world.watch(p));
     await world.page.goto(BASE + job.goto).catch(e => { reply = { error: String(e) }; });
   } else {

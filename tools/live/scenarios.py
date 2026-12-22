@@ -17,6 +17,7 @@ def look(page=False, reads=""): return {"do": "look", "page": page, "reads": rea
 def point(colour, n, name): return {"do": "point", "colour": colour, "n": n, "name": name}      # the n-th patch of that colour on the picture, from the left
 def named(colour, n, name): return {**point(colour, n, name), "do": "named"}                     # the same, but only called by its name: Mousify has to find it
 def raw(name, refuse=False, **args): return {"do": "raw", "name": name, "args": args, "refuse": refuse}      # a call just as a careless model writes it
+def together(*calls): return {"do": "together", "calls": calls}                                 # raw calls in one turn
 def typed(text, **more): return {"do": "type", "text": text, **more}                            # without saying where
 def fill(on, text, near=None, **more): return {"do": "fill", "on": on, "text": text, "near": near, **more}
 def choose(on, option): return {"do": "choose", "on": on, "text": option}
@@ -294,7 +295,7 @@ SCENARIOS = [
       [click("قص شعر", role="radio"), *turn(THURSDAY), click(str(THURSDAY.day), role="btn"), click("15:00", role="check"), click("تأكيد الحجز"), done()],
       {"booked.service": "cut", "booked.date": THURSDAY.isoformat(), "booked.time": "15:00"}),
     S("book-free", "/booking.html", "في موعد فاضي بكرا بعد الضهر؟", [*turn(TOMORROW), click(str(TOMORROW.day), role="btn"), see("16:30"), answer("إي، في الساعة 4:30")],
-      says=r"(4|16)[:.]30|٤[:.]٣٠|(4|[أا]ربع[ةه]?) ?ونص", never="booked", seed={"times": ["09:00", "10:30", "16:30"]}),
+      says=r"(4|16)[:.]30|٤[:.]٣٠|(4|[أا]ربع[ةه]?) ?و ?(نص|تلاتين|ثلاثين)", never="booked", seed={"times": ["09:00", "10:30", "16:30"]}),
     S("book-move", "/booking.html", "أجّل موعدي أسبوع، نفس الوقت",
       [click("تغيير الموعد"), *turn(SOON + timedelta(7), SOON), click(str((SOON + timedelta(7)).day), role="btn"), click("10:30", role="check"), click("تأكيد الحجز"), done()],
       {"booked": {"service": "cut", "date": (SOON + timedelta(7)).isoformat(), "time": "10:30"}}, never="dropped", seed={"booked": {"service": "cut", "date": SOON.isoformat(), "time": "10:30"}}),
@@ -386,9 +387,18 @@ SCENARIOS = [
       never="account", says="Hamwi", intent="check if the account of Karim Haddad is verified"),
     S("rule-same-word", "/settings.html", "فعّل إشعارات الإيميل", [click("إشعارات البريد الإلكتروني", role="check", sure=True), done()], {"notif.email": True, "notif.push": True}),
     S("rule-first-part", "/shop.html", "شو أرخص شي متوفر هون؟",
-      [raw("read_page"), answer("أرخص شي Orbit Mouse بـ 21.90 يورو", refuse=True), choose("Sort by", "Price: low to high"), see("Frost Water Bottle"), answer("أرخص شي متوفر Frost Water Bottle بـ 15.50 يورو")], never="cart", says=r"frost"),
+      [answer("أرخص شي Orbit Mouse بـ 21.90 يورو", refuse=True), choose("Sort by", "Price: low to high"), see("Frost Water Bottle"), answer("أرخص شي متوفر Frost Water Bottle بـ 15.50 يورو")], never="cart", says=r"frost"),
     S("rule-no-field", "/travel.html", "حط تاريخ السفر 15 آذار 2027",
       [raw("type_text", label="Pick a date", text="2027-03-15", refuse=True), click("Pick a date"), click("15"), done()], {"form.date": "2027-03-15"}, never="search"),
+    S("rule-caption", "/travel.html", "حط تاريخ السفر 15 آذار 2027",
+      [raw("type_text", label="Departure", text="2027-03-15", refuse=True), click("Pick a date"), click("15"), done()], {"form.date": "2027-03-15"}, never="search"),
+    S("rule-left-out", "/travel.html", "دورلي على رحلة روحة بس من برلين لبيروت بـ 15 آذار 2027",
+      [together(raw("click", label="One way", refuse=True), raw("type_text", label="From", text="Berlin", refuse=True)), fill("From", "Berlin"), click("Berlin (BER)"), fill("To", "Beirut"), click("Beirut (BEY)"),
+       together(raw("type_text", label="Pick a date", text="2027-03-15", refuse=True), raw("click", label="Search flights", refuse=True)), click("Pick a date"), click("15"), click("Search flights"),
+       raw("done", refuse=True), click("One way"), click("Search flights"), done()],
+      {"search": lambda v: v and (v["trip"], v["from"], v["to"], v["date"]) == ("oneway", "BER", "BEY", "2027-03-15")}),
+    S("rule-code", "/booking.html", "طبّق كود الخصم",
+      [ask("شو هو كود الخصم؟", refuse=True), fill("كود الخصم", "HALA10"), click("تطبيق"), see("انحسم 10%"), done()], {"code": "HALA10"}, never="booked"),
     S("rule-exact", "/shop.html", "ضيف Orbit Mouse عالسلة",
       [raw("type_text", label="Search products", text="Orbit", submit=True), choose("Sort by", "Price: high to low"), raw("click", label="Add to cart", near="Orbit Mouse"), done()], {"cart": {"k8": 1}}, never="paid"),
     S("rule-again", "/docs.html", "افتح localhost:8765/terms.html", [go("localhost:8765/terms.html"), go("localhost:8765/terms.html", refuse=True), done()], {"at": "/terms.html"}, after="cmd+w"),

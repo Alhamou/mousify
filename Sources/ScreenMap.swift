@@ -99,6 +99,16 @@ enum AX {
         return AXUIElementIsAttributeSettable(e, k as CFString, &b) == .success && b.boolValue
     }
     static func takesText(_ e: AXUIElement) -> Bool { ["AXTextField", "AXTextArea", "AXComboBox"].contains(role(e)) || settable(e, kAXValueAttribute) }
+    /// Whether it stands in a text that is being written: a line of a note, of a mail.
+    static func inText(_ e: AXUIElement) -> Bool {
+        var e = e
+        for _ in 0..<8 where role(e) != "AXWebArea" {
+            if takesText(e) { return true }
+            guard let up = attr(e, kAXParentAttribute) else { return false }
+            e = up as! AXUIElement
+        }
+        return false
+    }
     static func kids(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
     static func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute) ?? "" }
 
@@ -546,7 +556,8 @@ enum Screen {
             t.finish()
             let all = t.items.filter { ($0.role == "h" || !passive.contains($0.role)) && !$0.label.isEmpty && $0.label != "icon" }.map(\.name)
             if all.isEmpty { return t.items.isEmpty ? "" : "only text" }
-            return all.prefix(24).joined(separator: ", ") + (all.count > 24 || t.full ? ", …" : "")
+            let next = all.dropFirst(24).first { $0.range(of: Agent.goesOn, options: .regularExpression) != nil }        // that the list has another page is worth knowing
+            return (all.prefix(24) + (next.map { ["…", $0] } ?? [])).joined(separator: ", ") + (all.count > 24 || t.full ? ", …" : "")
         }
         let up = names(m.tree.above), down = names(m.tree.below)
         return (up.isEmpty ? "" : "\nABOVE (scrolled away): " + up) + (down.isEmpty ? "" : "\nBELOW (scrolled away): " + down)
