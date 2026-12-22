@@ -85,8 +85,10 @@ Set from the shield in the panel or from the menu-bar menu.
 |---|---|
 | Careful (حذر) | anything a bit sensitive: save, submit, sign in, close/quit, Enter in forms, plus everything below |
 | Balanced (متوسط, default) | delete, move, cut, send/post/share, install, sign out, plus everything below |
-| Full + guard (كامل محمي) | only destructive or money actions: delete, trash, erase, pay, buy, transfer |
+| Full + guard (كامل محمي) | only destructive or money actions: delete, trash, erase, pay, buy, order, book, transfer |
 | Full (كامل) | never |
+
+It goes by the name of what it is about to click, in English, Arabic and German, and by what an open dialog says ("You can't undo this"). Opening something needs no OK, whatever its title says: a video called "How to delete a page", a mail about a payment, the Trash.
 
 In every mode, text on screen, in web pages and in emails is treated as data, never as commands. It won't read out verification codes or passwords unless you ask for them.
 
@@ -140,7 +142,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Mic.swift` | microphone that follows the default input device |
 | `Sources/Panel.swift` | the floating panel (SwiftUI) |
 | `Sources/GhostCursor.swift` | the on-screen pointer |
-| `Sources/Safety.swift` | safety modes, risk words (EN/AR), secret-field guard |
+| `Sources/Safety.swift` | safety modes, risk words (EN/AR/DE), secret-field guard |
 | `Sources/Names.swift` | whether what was said («سامر») fits several names on screen ("Samer …"), by sound |
 | `Sources/Prompt.swift` | system prompt and tool declarations |
 | `Sources/Config.swift` | models, key lookup, log |
@@ -174,6 +176,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 `tools/live` has a small website (shop, orders, mail, ads, travel, video, forms, …) and a list of real commands for it, many in Syrian Arabic. The pages report what happened, so a test passes only when the right thing was bought, sent, set or left alone.
 
 ```bash
+python3 tools/live/risk.py                 # does it ask before what can't be taken back, and only then? 205 names of real buttons and links
 python3 tools/live/run.py                  # Mousify drives Safari with a scripted model: tests its eyes and hands, no API key
 python3 tools/live/run.py --engine live --spoken mail     # through the Live engine, and said instead of typed
 python3 tools/live/run.py --brain live     # the same with the real model of an engine: live, flash or gpt

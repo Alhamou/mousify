@@ -27,4 +27,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
+      - run: python3 tools/live/risk.py
       - run: python3 tools/live/run.py --restart --out "$RUNNER_TEMP/live" ${{ matrix.run }}

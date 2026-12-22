@@ -30,11 +30,12 @@ ASKS = {
     "gone": named("btn", "Delete", "Delete 3 photos", "Remove", "Discard draft", "Don’t Save", "Clear History", "Deactivate account", "Close my account", "Cancel subscription", "icon:trash", "حذف", "الحذف", "إزالة",
                   "عدم الحفظ", "إلغاء الاشتراك", "Löschen", "Konto löschen", "Entfernen", "Kündigen", "Bestellung stornieren", "Papierkorb leeren", "Nicht sichern")
             + named("mitem", "Move to Trash", "Empty Trash…", "Delete…", "حذف المحادثة", "In den Papierkorb legen") + named("text", "Delete", "حذف للجميع"),
-    "sent": named("btn", "Send", "Send message", "Post", "Publish", "Share", "Archive", "Log out", "Install", "Allow", "Merge pull request", "إرسال", "نشر", "مشاركة", "تسجيل الخروج", "Senden", "Absenden",
-                  "Abschicken", "Teilen", "Abmelden", "Cut", "قص") + named("btn", "Reply", "الرد", "Antworten", draft="1"),
+    "sent": named("btn", "Send", "Send message", "Post", "Publish", "Share", "Archive", "Log out", "Install", "Allow", "Merge pull request", "Repost", "Block Samer", "Leave group", "حظر", "الخروج من المجموعة", "إرسال", "نشر", "مشاركة", "تسجيل الخروج", "Senden", "Absenden",
+                  "Abschicken", "Teilen", "Abmelden", "Cut", "قص") + named("btn", "Reply", "Comment", "الرد", "تعليق", "Antworten", "Kommentieren", draft="1")
+            + named("mitem", "Shut Down…", "Restart…", "Log Out Samer…", "إيقاف التشغيل…"),
     "an order in a long name": named("link", "Delete my account and all of my data", "Yes, I want to delete my account", "Permanently delete this project and its files", "Click here to pay your invoice",
                                      "Alle Nachrichten in diesem Ordner löschen", "احذف حسابي وكل البيانات المرتبطة فيه") + named("btn", "Do not wait: buy now and save 20 percent"),
-    "a dialog without a way back": named("btn", "Yes, cancel", "OK", "Continue", **FINAL) + named("btn", "متابعة", dialog="لا يمكن التراجع عن هذا الإجراء") + named("btn", "Fortfahren", dialog="Das kann nicht rückgängig gemacht werden."),
+    "a dialog without a way back": named("btn", "Yes, cancel", "OK", "Continue", **FINAL) + named("btn", "متابعة", dialog="لا يمكن التراجع عن هذا الإجراء") + named("btn", "موافق", dialog="هل تريد مسح العناصر بشكل دائم؟ لا يمكنك التراجع عن هذا الإجراء.") + named("btn", "Fortfahren", dialog="Das kann nicht rückgängig gemacht werden."),
     "keys": pressed("cmd+delete") + pressed("cmd+x") + pressed("return", role="textarea", label="Write a message") + pressed("cmd+return", role="textarea", label="Message Body")
             + pressed("return", role="btn", label="Delete") + pressed("space", role="btn", label="Pay now") + pressed("return", **FINAL) + pressed("return", role="input", label="Name of the project", **FINAL)
             + pressed("return", role="input", label="Type the name", title="Delete this repository?", dialog="Delete this repository? Type its name to go on."),
@@ -45,12 +46,13 @@ FREE = {
                + named("row", "Samer Haddad Please send me the invoice 10:42", "Dana Rahal Can you delete the old photos from the album") + named("h", "What happens when I remove a friend from the list")
                + named("btn", "How do I delete my account?", "كيف بحذف حسابي؟", "Wie kann ich mein Konto löschen?") + named("toggle", "How do I delete my account and what happens to my orders"),
     "only opens or picks": named("tab", "Delete", "Payment") + named("radio", "Pay later", "Delete after 30 days") + named("menu", "Share") + named("link", "Trash", "Trash 12", "سلة المحذوفات", "Papierkorb") + named("dock", "Trash")
-                           + named("btn", "Reply", "Forward", "الرد", "Antworten"),
+                           + named("btn", "Reply", "Forward", "Comment", "الرد", "تعليق", "Antworten") + named("btn", "Send prompt", draft="1"),
     "every day": named("btn", "Add to cart", "أضف إلى السلة", "In den Einkaufswagen", "Cart (2)", "سلة التسوق", "Play", "Next", "Weiter", "Save", "Speichern", "حفظ", "Search", "Cancel", "إلغاء", "Abbrechen", "Sign in", "Edit", "Like",
-                       "Follow", "Download", "Close", "Remove filter: Blue", "Remove all filters", "إزالة الفلتر", "Orders", "طلباتي", "Meine Bestellungen", "Track order", "Order history", "Haircut · €15", "قص شعر · 15 €", "Postpone")
+                       "Follow", "Download", "Close", "Remove filter: Blue", "Remove all filters", "إزالة الفلتر", "Orders", "طلباتي", "Meine Bestellungen", "Track order", "Order history", "Haircut · €15", "قص شعر · 15 €", "Postpone",
+                       "Allow all", "Allow all cookies", "السماح للكلّ", "Alle zulassen", "Code Block")
                  + named("check", "Push notifications", "Newsletter"),
     "out of a dialog": named("btn", "Cancel", "Keep order", "No", "إلغاء", "Abbrechen", **FINAL),
-    "keys": pressed("return", role="search", label="Search messages") + pressed("return", role="input", label="City") + pressed("return", role="btn", label="Keep order", **FINAL) + pressed("return", role="input", label="Search", title="Share", dialog="Share")
+    "keys": pressed("return", role="search", label="Search messages") + pressed("return", role="textarea", label="Message ChatGPT") + pressed("return", role="textarea", label="Write your prompt to Claude") + pressed("return", role="input", label="City") + pressed("return", role="btn", label="Keep order", **FINAL) + pressed("return", role="input", label="Search", title="Share", dialog="Share")
             + pressed("space") + pressed("space", role="btn", label="Play") + pressed("escape", **FINAL) + pressed("tab") + pressed("cmd+t") + pressed("backspace"),
 }
 

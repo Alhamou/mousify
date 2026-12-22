@@ -39,25 +39,27 @@ enum Safety {
     /// As critical when both are there: "Place your order", "تأكيد الحجز", "Kauf abschließen".
     static let finishing = ["place", "complete", "confirm", "submit", "finish", "make", "إتمام", "اتمام", "تأكيد", "تاكيد", "تقديم", "aufgeben", "abgeben", "abschließen", "bestätigen", "ausführen", "freigeben"]
     static let deals = ["order", "booking", "reservation", "payment", "bid", "طلب", "طلبية", "حجز", "bestellung", "kauf", "buchung", "reservierung", "zahlung", "überweisung", "gebot"]
-    static let moderate = ["move", "send", "publish", "share", "archive",
+    static let moderate = ["move", "send", "publish", "share", "repost", "archive", "unfriend", "leave group", "exit group", "shut down", "restart",
                                    "sign out", "log out", "logout", "install", "allow", "replace", "merge", "deploy", "push",
                                    "نقل", "انقل", "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "مشاركة", "شارك",
                                    "أرشف", "أرشفة", "ارشف", "ارشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال",
-                                   "verschieben", "senden", "absenden", "abschicken", "schicken", "veröffentlichen", "teilen", "freigeben", "archivieren", "abmelden", "installieren", "erlauben", "zulassen", "ersetzen"]
+                                   "حظر", "مغادرة المجموعة", "الخروج من المجموعة", "إيقاف التشغيل", "إعادة التشغيل",
+                                   "verschieben", "senden", "absenden", "abschicken", "schicken", "veröffentlichen", "teilen", "freigeben", "archivieren", "abmelden", "installieren", "erlauben", "zulassen", "ersetzen",
+                                   "blockieren", "gruppe verlassen", "herunterfahren", "neu starten"]
     private static let light = ["save", "submit", "confirm", "ok", "apply", "continue", "sign in", "log in", "login",
                                 "sign up", "register", "create", "download", "upload", "close", "quit", "accept", "agree",
                                 "حفظ", "احفظ", "تأكيد", "أكد", "موافق", "متابعة", "تسجيل الدخول", "إنشاء", "تنزيل",
                                 "تحميل", "رفع", "إغلاق", "اغلاق", "قبول",
                                 "speichern", "bestätigen", "anwenden", "weiter", "anmelden", "registrieren", "erstellen", "herunterladen", "hochladen", "schließen", "beenden", "akzeptieren", "zustimmen"]
     /// These open a text box first. They send something only when there is a text in it.
-    static let replies = ["reply", "forward", "الرد", "رد", "antworten", "weiterleiten"]
-    /// Often a part of a name: «Deutsche Post», «قص شعر». One counts only as the first word, the others only alone.
-    static let firstOnly = ["post", "posten"], aloneOnly = ["cut", "قص", "ausschneiden"]
+    static let replies = ["reply", "forward", "comment", "رد", "تعليق", "antworten", "weiterleiten", "kommentieren"]
+    /// Often a part of a name: «Deutsche Post», "Code Block", «قص شعر». Some count only as the first word, the others only alone.
+    static let firstOnly = ["post", "posten", "block"], aloneOnly = ["cut", "قص", "ausschneiden"]
 
     /// What may stand before an order: "Yes, I want to delete my account", "Click here to pay".
     static let before = ["yes", "ok", "please", "click", "here", "i", "want", "to", "permanently", "نعم", "أنا", "أريد", "اضغط", "هنا", "ja", "ich", "möchte", "hier"]
-    /// Names of harmless things that have such a word in them: a switch, a filter of a shop.
-    static let harmless = "push notifications?|remove (\\p{L}+ )?filters?|filter entfernen|(إزالة|ازالة) (\\p{L}+ )?(ال)?(فلتر|فلاتر|تصفية)"
+    /// Names of harmless things that have such a word in them: a switch, a filter of a shop, a cookie notice.
+    static let harmless = "push notifications?|send prompt|allow all( cookies)?$|السماح للكل|alle (cookies )?(zulassen|erlauben)|remove (\\p{L}+ )?filters?|filter entfernen|(إزالة|ازالة) (\\p{L}+ )?(ال)?(فلتر|فلاتر|تصفية)"
     /// Where it lies in a list, it opens. As a button it deletes.
     static let bin = ["trash", "bin", "papierkorb", "سلة المحذوفات", "سلة المهملات"]
 
@@ -103,7 +105,7 @@ enum Safety {
         return final.contains(where: text.contains)
     }
     static let final = ["can't undo", "cannot undo", "can't be undone", "cannot be undone", "permanently", "irreversible", "no way back", "can't be recovered",
-                        "لا يمكن التراجع", "لا يمكن استرجاع", "لا يمكن استعادة", "بشكل نهائي", "نهائياً", "نهائيًا",
+                        "لا يمكن التراجع", "لا يمكنك التراجع", "لا يمكن استرجاع", "لا يمكن استعادة", "بشكل نهائي", "بشكل دائم", "نهائياً", "نهائيًا", "نهائيا",
                         "nicht rückgängig", "nicht widerrufen", "unwiderruflich", "endgültig", "dauerhaft gelöscht"]
     static let wayOut = ["cancel", "close", "back", "no", "x", "keep ", "no, ", "don't ", "go back", "not now", "never mind",
                          "إلغاء", "الغاء", "رجوع", "لا", "إغلاق", "ليس الآن", "تراجع", "لا، ", "الاحتفاظ ", "abbrechen", "schließen", "zurück", "nein", "nein, ", "behalten"]
@@ -135,13 +137,13 @@ enum Safety {
         if has(label, searches) { return .light }
         return isFinal(dialog) ? .critical : max(composes(label) ? .moderate : .light, title.map { risk(of: $0) } ?? .none)
     }
-    /// A box for a text to somebody. A search field isn't one ("Search messages").
+    /// A box for a text to somebody. A search field isn't one ("Search messages"), nor is a question to a machine ("Message ChatGPT").
     static func composes(_ label: String) -> Bool {
         let l = label.lowercased()
         return (composers.contains { l.contains($0) } || has(label, ["post", "رد"])) && !has(label, searches)
     }
     static let composers = ["message", "reply", "comment", "chat", "compose", "write", "tweet", "رسالة", "تعليق", "اكتب", "nachricht", "antwort", "komment", "schreib"]
-    static let searches = ["search", "find", "filter", "بحث", "ابحث", "suche", "suchen"]
+    static let searches = ["search", "find", "filter", "بحث", "ابحث", "suche", "suchen", "prompt", "chatgpt", "claude", "copilot", "gemini", "deepseek", "grok"]
 
     /// Password / card / one-time-code fields: Mousify never types into these.
     static func looksSecret(_ label: String) -> Bool {
