@@ -1,13 +1,14 @@
 # Builds Mousify and lets it drive Safari on the test website (tools/live), with scripted decisions: no API key needed.
 name: Live tests
 on:
-  push:
-    branches: [claude/project-thread-vfys7v]
+  pull_request:
+    paths: ["Sources/**", "tools/live/**", build.sh, .github/workflows/live-tests.yml]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: live-${{ github.sha }}
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   safari:
     runs-on: macos-15-intel              # the Arm machines wait much longer for a free place

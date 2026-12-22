@@ -18,7 +18,7 @@ It never talks back. Answers, questions and approvals appear in a small black pa
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
 - **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. Typical cost is about 1 cent per command or less.
-- **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name.
+- **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them `gemini-3.8-flash` looks and tells them what is where.
 - **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the panel or from the menu bar. When a browser is already in front, Mousify stays in it.
 - **Three engines** you can switch at any time:
   - Gemini Live (fast, the default).
@@ -133,7 +133,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Flash.swift` | Gemini Flash client, engine switch, local voice detection |
 | `Sources/GPT.swift` | OpenAI Realtime client |
 | `Sources/ScreenMap.swift` | Accessibility tree → text map, page text, page-load wait |
-| `Sources/Look.swift` | the small pictures: cut-outs, the icon sheet, reading words on them |
+| `Sources/Look.swift` | the small pictures: cut-outs, the icon sheet, reading words on them, and who looks at them for Live |
 | `Sources/Actions.swift` | click, type (key codes or paste), lists, sliders, dates, drag, keys, scroll, open app |
 | `Sources/Browser.swift` | which browser websites open in |
 | `Sources/Mic.swift` | microphone that follows the default input device |
@@ -157,7 +157,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 - `--exit`: quit when the task ends.
 - `--map` / `--page`: print what the model sees for the front app.
 - Environment variables:
-  - `MOUSIFY_ENGINE`, `MOUSIFY_MODEL`, `MOUSIFY_FLASH_MODEL`, `MOUSIFY_GPT_MODEL`: engine and models.
+  - `MOUSIFY_ENGINE`, `MOUSIFY_MODEL`, `MOUSIFY_FLASH_MODEL`, `MOUSIFY_GPT_MODEL`, `MOUSIFY_EYES_MODEL`: engine and models.
   - `MOUSIFY_SILENCE_MS`: end-of-speech pause, default 850.
   - `MOUSIFY_TARGET=AppName`: the app to act on.
   - `MOUSIFY_LANG=en|ar`: interface language.
@@ -165,7 +165,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_VOCAB=0`: turn off the speech-recognition word list (app names and Syrian verbs) sent to Gemini Live.
   - `MOUSIFY_TASKLOG=0`: don't write the per-task record.
   - `MOUSIFY_BROWSER=Safari`, `MOUSIFY_PICTURES=1|0`: override the two switches.
-  - `MOUSIFY_LOG_DIR`, `MOUSIFY_API_BASE`: another place for the logs, another address for the Smart engine (used by the tests).
+  - `MOUSIFY_LOG_DIR`, `MOUSIFY_API_BASE`: another place for the logs, another address for Gemini (used by the tests).
 
 ### Live browser tests
 
@@ -173,6 +173,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 
 ```bash
 python3 tools/live/run.py                  # Mousify drives Safari with a scripted model: tests its eyes and hands, no API key
+python3 tools/live/run.py --engine live --spoken mail     # through the Live engine, and said instead of typed
 python3 tools/live/run.py --brain live     # the same with the real model of an engine: live, flash or gpt
 python3 tools/live/brain.py --chrome --model gemini-3.8-flash shop orders     # only the understanding, in a hidden browser
 python3 tools/live/brain.py --chrome --model gemini-3.8-live --voice talk     # the same, with the commands spoken instead of typed

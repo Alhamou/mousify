@@ -1,0 +1,15 @@
+# TEMPORARY: what Mousify sees on real websites, and whether it can use widely used controls. Goes away before the pull request.
+name: Explore
+on:
+  push:
+    branches: [claude/project-thread-vfys7v]
+permissions:
+  contents: read
+jobs:
+  real:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./build.sh
+      - run: python3 tools/live/explore.py
