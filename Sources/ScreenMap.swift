@@ -324,7 +324,7 @@ final class Walker {
         var same: [String: [Int]] = [:]
         for (i, it) in items.enumerated() where !Screen.passive.contains(it.role) && it.role != "mbar" { same[it.role + it.label, default: []].append(i) }
         for group in same.values where group.count > 1 || items[group[0]].label.isEmpty || items[group[0]].label == "icon" {
-            let all = Set(group), places = group.map { place($0, all) }
+            let all = Set(group), places = group.map { place($0, all) { same["link" + $0]?.count ?? 0 } }
             if group.count > 1, Set(places).count == 1 { continue }           // it says nothing new
             for (i, p) in zip(group, places) { items[i].place = p }
         }
@@ -338,13 +338,13 @@ final class Walker {
         }
     }
 
-    private func place(_ i: Int, _ lookAlikes: Set<Int>) -> String {
+    private func place(_ i: Int, _ lookAlikes: Set<Int>, links: (String) -> Int) -> String {
         var texts = ""
         for box in chains[i].reversed() {                                     // from the smallest box outwards, up to the next look-alike
             let inside = spans[box]
             if inside.count > 60 || inside.contains(where: { $0 != i && lookAlikes.contains($0) }) { break }
             let near = inside.filter { $0 != i && items[$0].label.count > 1 && items[$0].label != items[i].label && !items[$0].label.hasPrefix("icon") }.map { items[$0] }
-            if let h = near.first(where: { $0.role == "h" }) ?? near.first(where: { $0.role == "link" }) { return String(h.label.prefix(40)) }
+            if let h = near.first(where: { $0.role == "h" }) ?? near.first(where: { $0.role == "link" && $0.label.first?.isLetter == true }) { return String(h.label.prefix(40)) }      // not "1 of 5 stars"
             let t = near.filter { $0.role == "text" }.map(\.label)
             if texts.isEmpty, let first = t.first ?? near.first?.label {
                 texts = first.count <= 12 && t.count > 1 ? first + " " + t[1] : first                       // "#1042 Dana Rahal"
@@ -354,15 +354,20 @@ final class Walker {
         // Safari leaves most boxes out, so a card is often just what stands before its button, back to the button of the card before.
         // The first card has none before it: it is as long as the shortest of the others.
         let icon = items[i].label.isEmpty || items[i].label.hasPrefix("icon"), all = lookAlikes.sorted()
-        let back = icon ? 6 : i == all.first ? min(7, zip(all, all.dropFirst()).map { $1 - $0 }.min() ?? 7) - 1 : 10
+        let back = icon ? 6 : i == all.first ? min(25, zip(all, all.dropFirst()).map { $1 - $0 }.min() ?? 7) - 1 : 25
         var before: [Item] = []
         for j in stride(from: i - 1, through: max(0, i - back), by: -1) {
             if lookAlikes.contains(j) { break }
             if ["text", "h", "link"].contains(items[j].role), items[j].label.count > 1 { before.append(items[j]) }
         }
         // a title says more than a price or a rating; an icon belongs to what is right beside it
-        let titles = icon ? [] : before.filter { $0.role != "text" && $0.label.first?.isLetter == true }
-        let title = titles.first { $0.role == "h" } ?? titles.max { $0.label.count < $1.label.count }
+        func isTitle(_ o: Item) -> Bool {
+            guard !icon, o.label.first?.isLetter == true else { return false }
+            return o.role == "h" || o.role == "link" && links(o.label) == before.filter { $0.role == "link" && $0.label == o.label }.count      // not what every card has: "Save for later"
+        }
+        // of several links the one in the largest letters, and of those the topmost; a very tall one is a picture
+        let titles = before.filter(isTitle), written = titles.filter { $0.rect.height < 80 }, tallest = written.map(\.rect.height).max() ?? 0
+        let title = titles.first(where: { $0.role == "h" }) ?? written.last(where: { $0.rect.height > tallest - 4 }) ?? titles.last
         let best = title ?? before.first { $0.label.contains(where: \.isLetter) } ?? before.first
         return String((best?.label ?? texts).prefix(40))
     }

@@ -126,14 +126,15 @@ function eyes(pictures) {
       for (const b of [...chains[i]].reverse()) {
         const [from, to] = spans[b]; if (to - from > 60 || all.some(k => k !== i && k >= from && k < to)) break;
         const near = items.slice(from, to).filter((o, k) => from + k !== i && o.label.length > 1 && o.label !== items[i].label && !o.label.startsWith('icon'));
-        const h = near.find(o => o.role === 'h') || near.find(o => o.role === 'link'); if (h) return h.label.slice(0, 40);
+        const h = near.find(o => o.role === 'h') || near.find(o => o.role === 'link' && /^\p{L}/u.test(o.label)); if (h) return h.label.slice(0, 40);
         const t = near.filter(o => o.role === 'text').map(o => o.label), first = t[0] || near[0]?.label;
         if (!texts && first) texts = first.length <= 12 && t.length > 1 ? first + ' ' + t[1] : first;
       }
       if (/\p{L}/u.test(texts)) return texts.slice(0, 40);
-      const icon = /^(icon.*)?$/.test(items[i].label), before = [], back = icon ? 6 : i === all[0] ? Math.min(7, ...all.slice(1).map((k, n) => k - all[n])) - 1 : 10;
+      const icon = /^(icon.*)?$/.test(items[i].label), before = [], back = icon ? 6 : i === all[0] ? Math.min(25, ...all.slice(1).map((k, n) => k - all[n])) - 1 : 25;
       for (let j = i - 1; j >= Math.max(0, i - back) && !all.includes(j); j--) if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) before.push(items[j]);
-      const titles = icon ? [] : before.filter(o => o.role !== 'text' && /^\p{L}/u.test(o.label)), title = titles.find(o => o.role === 'h') || titles.reduce((a, b) => b.label.length > (a?.label.length || 0) ? b : a, null);
+      const titles = icon ? [] : before.filter(o => /^\p{L}/u.test(o.label) && (o.role === 'h' || o.role === 'link' && same['link' + o.label].length === before.filter(b => b.role === 'link' && b.label === o.label).length));
+      const written = titles.filter(o => o.r.height < 80), tallest = Math.max(0, ...written.map(o => o.r.height)), title = titles.find(o => o.role === 'h') || written.findLast(o => o.r.height > tallest - 4) || titles.at(-1);
       return (title || before.find(o => /\p{L}/u.test(o.label)) || before[0])?.label.slice(0, 40) || texts;
     };
     for (const g of Object.values(same)) if (g.length > 1 || ['', 'icon'].includes(items[g[0]].label)) { const p = g.map(i => place(i, g)); if (g.length === 1 || new Set(p).size > 1) g.forEach((i, k) => { items[i].place = p[k]; }); }
