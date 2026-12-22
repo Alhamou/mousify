@@ -1052,13 +1052,16 @@ final class Agent {
             "click it once more: the second click uses the real mouse."
     }
 
-    /// The screen once the click that was just made shows an effect; nil when it doesn't within that time.
+    /// The screen once the click that was just made shows an effect; nil when it doesn't within that time. Read twice: while
+    /// a dialog is still closing, the screen can look different for a moment and then be the old one again.
     private func reaction(within seconds: TimeInterval) -> ScreenMap? {
         guard let before = atPress else { return map }
         let end = Date().addingTimeInterval(seconds)
         repeat {
             usleep(90_000)
             guard let app = Screen.targetApp() else { return map }
+            if Screen.build(app).gist(whole: before.whole) == before.gist { continue }
+            usleep(60_000)
             let now = Screen.build(app)
             if now.gist(whole: before.whole) != before.gist { return now }
         } while Date() < end
