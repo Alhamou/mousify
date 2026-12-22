@@ -24,7 +24,7 @@ from script import Script                       # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PORT = 8765
-ENDS = {"act": {"done", "finish", "answer"}, "answer": {"answer"}, "ask": {"ask"}, "declined": {"declined"},
+ENDS = {"act": {"done", "finish", "answer"}, "answer": {"answer"}, "ask": {"ask"}, "say": {"answer", "ask"}, "declined": {"declined"},
         "any": {"done", "finish", "answer", "ask", "declined"}}
 
 

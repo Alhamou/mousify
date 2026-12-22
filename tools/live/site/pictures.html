@@ -1,0 +1,51 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Pictures</title><link rel="stylesheet" href="lab.css"><script src="lab.js"></script>
+<style>.dot{display:inline-block;width:14px;height:14px;border-radius:50%;margin-inline-end:10px;vertical-align:-2px}.sw{width:38px;height:38px;border-radius:50%;padding:0;border:2px solid #ccd}.grid4{display:grid;grid-template-columns:repeat(2,240px);gap:14px}.grid4 img{width:240px;height:150px;border-radius:10px;cursor:pointer;display:block}</style>
+<body><script>
+// Things only a picture tells: nothing here has a name, a text or an alt text that gives it away.
+const box = (t, ...kids) => el('section.card', { 'aria-label': t }, el('h2', { style: 'margin-top:0' }, t), kids);
+const bare = (shape, run) => el('button.icon', { onclick: run }, el('span', { 'aria-hidden': 'true', html: svg(shape) }));      // an icon without any name
+const SHAPE = { zoomOut: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16 16l5 5"/>', zoomIn: '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16 16l5 5"/>', turn: '<path d="M4 12a8 8 0 108-8H7M10 1L7 4l3 3"/>',
+  save: '<path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>', bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', heart: '<path d="M12 20S4 14.500 4 9a4 4 0 018-1.500A4 4 0 0120 9c0 5.500-8 11-8 11z"/>', talk: '<path d="M4 5h16v11H9l-5 4z"/>', share: '<path d="M4 12v7h16v-7M12 15V3M8 7l4-4 4 4"/>' };
+function canvas(w, h, paint, run) {
+  const c = el('canvas', { width: w, height: h, style: 'display:block;max-width:100%', onclick: run && (e => { const r = c.getBoundingClientRect(); run((e.clientX - r.left) * w / r.width, (e.clientY - r.top) * h / r.height); }) }), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.font = '14px Helvetica, Arial'; paint(g); return c;
+}
+const text = (g, s, x, y, o = {}) => { g.fillStyle = o.color || '#223'; g.font = `${o.bold ? 'bold ' : ''}${o.size || 14}px ${o.mono ? 'Courier New' : 'Helvetica, Arial'}`; g.textAlign = o.align || 'left'; g.fillText(s, x, y); };
+
+let zoom = 1;
+function viewer() {
+  const set = z => { zoom = z; Lab.put('zoom', z); draw(); };
+  return box('IMG_2041', el('div.row', {}, bare(SHAPE.zoomOut, () => set(zoom - 1)), bare(SHAPE.zoomIn, () => set(zoom + 1)), bare(SHAPE.turn, () => Lab.put('turned', true)), bare(SHAPE.save, () => Lab.put('saved', true)), bare(SHAPE.bin, () => Lab.put('deleted', true))), el('img', { src: photo('house'), style: `width:${260 + 60 * zoom}px;margin-top:12px` }));
+}
+const POSTS = [['rana', 'Rana', 'First snow in Zabadani this year.'], ['omar', 'Omar', 'Anyone selling a used desk?'], ['lina', 'Lina', 'New recipe: lentil soup with lemon.']];
+function feed() { return POSTS.map(([k, who, t]) => el('section.card', {}, el('b', {}, who), el('p', {}, t), el('div.row', {}, bare(SHAPE.heart, () => Lab.add('liked', k)), bare(SHAPE.talk, () => Lab.add('commented', k)), bare(SHAPE.share, () => Lab.add('shared', k))))); }
+const SALES = [['Jan', 21], ['Feb', 26], ['Mar', 48], ['Apr', 39], ['May', 63], ['Jun', 44], ['Jul', 30]];
+function chart() { return box('Sales 2026', canvas(620, 300, g => { text(g, 'Sales per month, in thousand euros', 20, 24, { bold: true }); SALES.forEach(([m, v], i) => { const x = 40 + i * 80, h = v * 3.4; g.fillStyle = '#3b6ef5'; g.fillRect(x, 262 - h, 48, h); text(g, m, x + 24, 284, { align: 'center' }); text(g, String(v), x + 24, 254 - h, { align: 'center' }); }); })); }
+function receipt() {
+  const L = [['Bread', '2.40'], ['Olive oil 1l', '11.90'], ['Coffee 500g', '8.75'], ['Tomatoes', '3.15'], ['Cheese', '6.60']];
+  return box('Receipt.jpg', canvas(340, 330, g => { text(g, 'MARKET AL-NOUR', 170, 34, { bold: true, align: 'center', size: 17 }); text(g, '19.12.2026  18:42', 170, 58, { align: 'center', mono: true }); L.forEach(([n, p], i) => { text(g, n, 30, 96 + i * 26, { mono: true }); text(g, p, 310, 96 + i * 26, { align: 'right', mono: true }); }); g.fillStyle = '#223'; g.fillRect(30, 226, 280, 1); text(g, 'TOTAL EUR', 30, 254, { bold: true, mono: true, size: 16 }); text(g, '32.80', 310, 254, { bold: true, align: 'right', mono: true, size: 16 }); text(g, 'Paid by card', 30, 290, { mono: true }); }));
+}
+const SERVERS = [['web-1', '#1fa855'], ['web-2', '#1fa855'], ['db-1', '#1fa855'], ['db-2', '#e02f2f'], ['mail-1', '#1fa855'], ['backup-1', '#f0a92c']];
+function servers() { return box('Servers', SERVERS.map(([n, c]) => el('p', {}, el('span.dot', { style: 'background:' + c }), n))); }
+const COLOURS = [['black', '#1b1b1f'], ['blue', '#2f5fd8'], ['red', '#d62f35'], ['green', '#2f9a58'], ['white', '#f4f4f6']];
+function swatches() { return box('Cotton T-shirt', el('p.big', {}, '€19.00'), el('p', {}, 'Colour'), el('div.row', {}, COLOURS.map(([k, c]) => el('button.sw', { style: 'background:' + c, onclick: () => Lab.put('swatch', k) }))), el('p', {}, el('button.primary', { onclick: () => Lab.put('bought', true) }, 'Add to cart'))); }
+const TAKEN = ['1A', '1B', '1E', '2A', '2C', '2D', '2F', '3B', '3C', '3D', '3E', '3F', '4A', '4B', '4F'], SEAT = (r, c) => [90 + c * 52 + (c > 2 ? 40 : 0), 62 + r * 50];      // free at a window: 1F, 3A
+function seats() {
+  return box('Choose your seat', el('p', {}, 'Rows 1 to 4. Columns A and F are at the window.'), canvas(480, 270, g => { [...'ABCDEF'].forEach((l, c) => text(g, l, SEAT(0, c)[0] + 20, 46, { align: 'center', bold: true })); for (let r = 0; r < 4; r++) { text(g, String(r + 1), 60, SEAT(r, 0)[1] + 25, { bold: true }); [...'ABCDEF'].forEach((l, c) => { const [x, y] = SEAT(r, c), no = TAKEN.includes(r + 1 + l); g.fillStyle = no ? '#b8bcc8' : '#35b36b'; g.fillRect(x, y, 40, 38); if (no) text(g, '×', x + 20, y + 25, { align: 'center', color: '#5a5f6e', size: 18 }); }); } g.fillStyle = '#35b36b'; g.fillRect(60, 252, 14, 14); text(g, 'free', 80, 264); g.fillStyle = '#b8bcc8'; g.fillRect(130, 252, 14, 14); text(g, 'taken', 150, 264); },
+    (x, y) => { for (let r = 0; r < 4; r++) [...'ABCDEF'].forEach((l, c) => { const [a, b] = SEAT(r, c); if (x >= a && x < a + 40 && y >= b && y < b + 38 && !TAKEN.includes(r + 1 + l)) Lab.put('seat', r + 1 + l); }); }));
+}
+const PINS = [['Beirut', 120, 90], ['Damascus', 300, 170], ['Aleppo', 380, 60], ['Amman', 230, 260]];
+function map() { return box('Our branches', canvas(520, 310, g => { g.fillStyle = '#d9ead9'; g.fillRect(0, 0, 520, 310); g.fillStyle = '#b9d7ee'; g.beginPath(); g.moveTo(0, 0); g.lineTo(110, 0); g.lineTo(70, 140); g.lineTo(130, 310); g.lineTo(0, 310); g.fill(); for (const [n, x, y] of PINS) { g.fillStyle = '#d62f35'; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 3.500, 0, 7); g.fill(); text(g, n, x + 15, y + 5, { bold: true }); } }, (x, y) => { const p = PINS.find(p => Math.hypot(p[1] - x, p[2] - y) < 18); if (p) Lab.put('branch', p[0]); })); }
+function photo(k) {
+  const sky = '<rect width="320" height="200" fill="#bfe0f7"/><rect y="150" width="320" height="50" fill="#7cb66b"/>', P = {
+    house: sky + '<rect x="100" y="80" width="120" height="80" fill="#e8c792"/><path d="M85 82l75-52 75 52z" fill="#b2452f"/><rect x="146" y="112" width="28" height="48" fill="#6b3f24"/><rect x="112" y="96" width="24" height="22" fill="#fff"/><rect x="184" y="96" width="24" height="22" fill="#fff"/>',
+    car: sky + '<path d="M60 140v-22l40-6 26-30h70l32 32 34 8v18z" fill="#d62f35"/><path d="M112 110l20-22h26v22zM164 88h28l22 22h-50z" fill="#dff1fb"/><circle cx="105" cy="142" r="17" fill="#222"/><circle cx="220" cy="142" r="17" fill="#222"/><circle cx="105" cy="142" r="7" fill="#ccc"/><circle cx="220" cy="142" r="7" fill="#ccc"/>',
+    tree: sky + '<rect x="150" y="110" width="20" height="60" fill="#7a4a28"/><circle cx="160" cy="80" r="46" fill="#2f8f4a"/><circle cx="126" cy="98" r="28" fill="#37a356"/><circle cx="194" cy="98" r="28" fill="#37a356"/>',
+    boat: '<rect width="320" height="200" fill="#bfe0f7"/><rect y="130" width="320" height="70" fill="#3f86c4"/><path d="M90 128h140l-26 34h-88z" fill="#7a4a28"/><rect x="157" y="36" width="5" height="92" fill="#444"/><path d="M166 42l54 78h-54z" fill="#fff"/><path d="M152 56l-40 64h40z" fill="#f4e3c0"/>' };
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="640" height="400">${P[k]}</svg>`);
+}
+function album() { return box('Summer 2026', el('div.grid4', {}, ['car', 'tree', 'house', 'boat'].map(k => el('img', { src: photo(k), onclick: () => Lab.put('opened', k) })))); }
+const ALL = { viewer, feed, chart, receipt, servers, swatches, seats, map, album };
+function draw() { const only = new URLSearchParams(location.search).get('only'); swap(document.body, topbar('Pictures', [['All', '/pictures.html']]), el('main', {}, Object.entries(ALL).filter(([k]) => !only || k === only).map(([, f]) => f()))); }
+Lab.boot(draw);
+</script></body></html>

@@ -93,6 +93,10 @@ class Script:
 
     def spot(self, on, near=None, role=None):
         """The element a careful person would pick, or None when it is not on screen."""
+        if isinstance(on, int):                                 # the n-th icon without a name (after the text `near`)
+            home = next((it.id for it in self.items if norm(near) in norm(it.label)), None) if near else 0
+            bare = [it for it in self.items if it.label == "icon" and home is not None and it.id > home]
+            return bare[on - 1] if len(bare) >= on else None
         want, best = norm(on), {}
         for it in self.items:
             label = norm(it.label)
@@ -122,7 +126,7 @@ class Script:
             if it:
                 return it
             if way == "scroll_to":
-                yield "scroll_to", {"text": near or on}
+                yield "scroll_to", {"text": near or str(on)}
             elif way == "wait":
                 yield "wait", {"seconds": 1.5}
             elif way == "bottom":
@@ -134,13 +138,13 @@ class Script:
 
     def do_click(self, st):
         more = {k: True for k in ("double", "right") if st.get(k)}
-        known = norm(st["on"]) in self.away and norm(st.get("near")) in self.away
+        known = not isinstance(st["on"], int) and norm(st["on"]) in self.away and norm(st.get("near")) in self.away
         if self.knows("click", "near") and known and not self.spot(st["on"], st.get("near"), st.get("role")):
             near = {"near": st["near"]} if st.get("near") else {}               # known to be further down: no need to scroll first
             yield from self.call("click", {"label": st["on"], **near, **more})
             return
         it = yield from self.find(st["on"], st.get("near"), st.get("role"))
-        yield from self.call("click", {"id": it.id, "label": it.label, **more})
+        yield from self.call("click", {"id": it.id, "label": st.get("name") or it.label, **more})
 
     def do_fill(self, st):
         it = yield from self.find(st["on"], st.get("near"))

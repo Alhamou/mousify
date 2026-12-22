@@ -251,24 +251,38 @@ enum Actions {
         let lo = number(kAXMinValueAttribute) ?? 0, hi = number(kAXMaxValueAttribute) ?? 100
         guard let goal = amount(text, lo, hi) else { return ("", nil, "not a number: \(text). It goes from \(short(lo)) to \(short(hi))") }
         func close(_ v: Double) -> Bool { abs(v - goal) <= (hi - lo) / 200 }
+        /// The value once it is another one than `v`: Safari tells it a moment late. The same `v` when nothing moves.
+        func moved(from v: Double, within seconds: TimeInterval = 0.45) -> Double {
+            let end = Date().addingTimeInterval(seconds)
+            repeat { usleep(25_000); if let n = number(kAXValueAttribute), n != v { return n } } while Date() < end
+            return v
+        }
+        /// `n` steps at once, then the value they led to.
+        func go(_ n: Int, _ step: (Bool) -> Void, up: Bool, from v: Double) -> Double {
+            for _ in 0..<n { step(up); usleep(12_000) }
+            var now = moved(from: v)
+            for _ in 0..<12 { let next = moved(from: now, within: 0.12); if next == now { break }; now = next }
+            return now
+        }
         AXUIElementSetAttributeValue(it.el, kAXValueAttribute as CFString, NSNumber(value: goal))
-        usleep(120_000)
-        var v = number(kAXValueAttribute) ?? start
-        // it can't be set: go there step by step, with its own actions first, then with the arrow keys
-        for way in ["actions", "keys"] where !close(v) {
+        var v = moved(from: start, within: 0.25)
+        // it can't be set: count how far one step goes, then take all of them. With its own actions, else with the arrow keys
+        let ways: [(String, (Bool) -> Void)] = [
+            ("actions", { up in _ = AXUIElementPerformAction(it.el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) }),
+            ("keys", { up in _ = press(up ? "right" : "left") })]
+        for (way, step) in ways where !close(v) {
             if way == "keys" { AXUIElementSetAttributeValue(it.el, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
-            for _ in 0..<200 {
-                let up = v < goal
-                if way == "actions" { AXUIElementPerformAction(it.el, (up ? kAXIncrementAction : kAXDecrementAction) as CFString) } else { _ = press(up ? "right" : "left") }
-                usleep(20_000)
-                let next = number(kAXValueAttribute) ?? v
-                if next == v { break }                                                  // it doesn't move this way
-                let passed = (next - goal) * (v - goal) <= 0
-                if passed && abs(next - goal) > abs(v - goal) { _ = way == "actions" ? AXUIElementPerformAction(it.el, (up ? kAXDecrementAction : kAXIncrementAction) as CFString) == .success : press(up ? "left" : "right") }
-                v = next
-                if passed { break }
+            let first = go(1, step, up: v < goal, from: v), size = abs(first - v)
+            if size == 0 { continue }                                                   // it doesn't move this way
+            v = first
+            for _ in 0..<3 where abs(v - goal) > size / 2 {
+                let n = Int((abs(v - goal) / size).rounded())
+                if n > 40 {                                                             // far away: click there, then step the rest
+                    mouseClick(at: CGPoint(x: it.rect.minX + it.rect.width * CGFloat((goal - lo) / (hi - lo)), y: it.rect.midY), double: false, right: false)
+                    v = moved(from: v)
+                } else { v = go(n, step, up: v < goal, from: v) }
             }
-            v = number(kAXValueAttribute) ?? v
+            break
         }
         let says = AX.str(it.el, kAXValueDescriptionAttribute) ?? short(v)
         if v == start, !close(v) { return ("", nil, "the slider stays at \(says)") }

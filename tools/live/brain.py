@@ -24,9 +24,9 @@ from scenarios import SCENARIOS                                 # noqa: E402
 from script import Script                                       # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PRICES = {"gemini-3.8-flash": (0.75, 3.75), "gemini-helium": (1.5, 7.5)}                # $ per million tokens in and out, December 2026
-LIVE_PRICE = (0.75, 4.5)                                                                # text in, text out
-CACHED = 0.05                                                                           # what is left of the price for cached input
+PRICES = {      # $ per million tokens: in, in from the cache, out (ai.google.dev, December 2026; gemini-3.8-flash doubles in January)
+    "gemini-3.8-flash": (0.75, 0.075, 3.75), "gemini-helium": (1.5, 0.075, 7.5), "gemini-live-1": (0.75, 0.0375, 4.5),
+    "gemini-3.8-live": (0.75, 0.75, 4.5), "gemini-4-live": (0.75, 0.75, 4.5)}
 
 
 class Lane(threading.Thread):
@@ -102,8 +102,10 @@ def report(results, opt):
     print("\n" + "  ".join(f"{g} {sum(v)}/{len(v)}" for g, v in groups.items()))
     n = max(1, len(results))
     tokens = {k: sum(c["tokens"][k] for r in results for c in r["records"]) for k in ("in", "cached", "out")}
-    price = PRICES.get(opt.model) or (LIVE_PRICE if opt.model and "live" in opt.model else (0, 0))
-    cost = ((tokens["in"] - tokens["cached"]) * price[0] + tokens["cached"] * price[0] * CACHED + tokens["out"] * price[1]) / 1e6
+    price = PRICES.get(opt.model, (0, 0, 0))
+    cost = ((tokens["in"] - tokens["cached"]) * price[0] + tokens["cached"] * price[1] + tokens["out"] * price[2]) / 1e6
+    model = [c["model"] for r in results for c in r["records"] if c.get("model")]
+    turns, ms, again = (sum(m[k] for m in model) for k in ("turns", "ms", "again"))
     guards = {}
     for r in results:
         for c in r["records"]:
@@ -111,6 +113,8 @@ def report(results, opt):
                 guards[g] = guards.get(g, 0) + 1
     print(f"{opt.model or 'script'}: {sum(r['ok'] for r in results)}/{len(results)} passed · per scenario {sum(r['steps'] for r in results) / n:.1f} steps, "
           f"{sum(r['secs'] for r in results) / n:.1f} s · tokens in {tokens['in']:,} (cached {tokens['cached']:,}), out {tokens['out']:,} ≈ ${cost:.2f}")
+    if turns:
+        print(f"the model: {ms / turns / 1000:.1f} s per answer, the slowest {max(m['slowest'] for m in model) / 1000:.1f} s, {again} tries again because it was busy")
     if guards:
         print("guards:", ", ".join(f"{k} ×{v}" for k, v in sorted(guards.items(), key=lambda x: -x[1])))
 
@@ -127,12 +131,13 @@ def main():
     ap.add_argument("--show", action="store_true", help="print the steps of the passed ones, too")
     ap.add_argument("--bin", default=os.path.join(ROOT, "build/Mousify.app/Contents/MacOS/Mousify"))
     ap.add_argument("--prompt", help="a saved `Mousify --prompt` instead of asking the app")
+    ap.add_argument("--pictures", action="store_true", help="let it look at the page as a picture, too")
     ap.add_argument("--out", help="write the results to this file")
     opt = ap.parse_args()
     if not opt.prompt:
         opt.prompt = f"/tmp/mousify-prompt-{os.getpid()}.json"
         with open(opt.prompt, "wb") as f:
-            f.write(subprocess.run([opt.bin, "--prompt"], stdout=subprocess.PIPE, check=True).stdout)
+            f.write(subprocess.run([opt.bin, "--prompt"], env={**os.environ, "MOUSIFY_PICTURES": "1" if opt.pictures else "0"}, stdout=subprocess.PIPE, check=True).stdout)
     todo, results = queue.Queue(), []
     for s in [s for s in SCENARIOS if (not opt.ids or s.id in opt.ids or s.group in opt.ids) and not s.app and (opt.model or s.solve is not None)] * opt.repeat:
         todo.put(s)

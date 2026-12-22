@@ -27,6 +27,12 @@ struct ScreenMap {
     let url: String?
     var items: [Item] { tree.items }
     var hash: Int { text.hashValue }
+    /// What is there, without positions, to tell whether an action had an effect. In a browser that is the page (and what
+    /// opened over it): Safari swaps its own toolbar buttons whenever it likes. `whole`: the toolbar counts, too.
+    func gist(whole: Bool) -> Int {
+        let own = items.enumerated().filter { whole || tree.pageCount == nil || !tree.isChrome($0.offset) }.map { $0.element.name }
+        return "\(app.processIdentifier) \(url ?? "") \(own)".hashValue
+    }
 
     /// What an action changed, in one line: what shows something else now, what is new, what is gone.
     func changes(since old: ScreenMap) -> String? {
@@ -118,13 +124,13 @@ enum AX {
 struct Node {
     private static let keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
                                kAXHelpAttribute, "AXPlaceholderValue", kAXValueAttribute, kAXEnabledAttribute, "AXExpanded", kAXSelectedAttribute,
-                               "AXHasPopup", "AXInvalid", "AXRequired", kAXURLAttribute, kAXChildrenAttribute] as [String]
+                               "AXHasPopup", "AXInvalid", "AXRequired", kAXURLAttribute, "AXElementBusy", kAXChildrenAttribute] as [String]
     let el: AXUIElement
     let role, subrole: String
     let frame: CGRect?
     let name: String?                 // title, description, help or placeholder
     let value: AnyObject?
-    let enabled, selected, popup, invalid, required: Bool
+    let enabled, selected, popup, invalid, required, busy: Bool
     let expanded: Bool?
     let url: String?                  // where a link goes
     let children: [AXUIElement]
@@ -143,7 +149,8 @@ struct Node {
         invalid = !["false", "0", ""].contains(v[13].map { "\($0)" } ?? "")
         required = (v[14] as? NSNumber)?.boolValue ?? false
         url = (v[15] as? URL)?.absoluteString
-        children = v[16] as? [AXUIElement] ?? []
+        busy = (v[16] as? NSNumber)?.boolValue ?? false
+        children = v[17] as? [AXUIElement] ?? []
     }
 }
 
@@ -159,7 +166,8 @@ final class Walker {
     private var chains: [[Int]] = []                                          // per item: its boxes, outermost first
     private var chain: [Int] = []
     private var links: [Int: String] = [:]                                    // index of a link: where it goes
-    private var dialogBox: Int?, pageBox: Int?
+    private var dialogBox: Int?, pageBox: Int?, pageRoot: Int?                 // pageRoot: the window around the page
+    private(set) var busy = false                                             // part of it is still loading: a spinner, "Loading…"
     private var visited = 0
     private let pid: pid_t, focused: AXUIElement?, limit: Int, end: Date
 
@@ -179,7 +187,8 @@ final class Walker {
         }
         let box = spans.count
         spans.append(items.count..<items.count); chain.append(box)
-        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r); pageBox = box; view = clip.map { $0.intersection(r) } }
+        if n.busy { busy = true }
+        if n.role == "AXWebArea", let r = n.frame, r.width * r.height > (page.map { $0.frame.width * $0.frame.height } ?? -1) { page = (e, r); pageBox = box; pageRoot = chain.first; view = clip.map { $0.intersection(r) } }
         if depth > 0, ["AXApplicationDialog", "AXApplicationAlertDialog", "AXDialog"].contains(n.subrole) || n.role == "AXSheet" { dialogBox = box }
         if let it = read(n) { keep(it, link: n.role == "AXLink" ? n.url : nil) }
         // scroll areas clip their children, so rows that are scrolled away don't leak in
@@ -211,6 +220,9 @@ final class Walker {
         if n.subrole == "AXSecureTextField" { role = "password"; value = "" }
         if role == "slider" || role == "stepper" { value = Walker.clean(AX.str(n.el, kAXValueDescriptionAttribute)); if value.isEmpty { value = number.map { "\($0)" } ?? "" } }
         if role == "date" { value = Walker.clean(Screen.dateText(n.value)) }
+        if role == "busy" {                                                   // a spinner; a bar that says how far it is isn't one
+            if (number?.doubleValue ?? 0) > 0 { role = "text"; label += (label.isEmpty ? "" : " ") + "\(number!)" } else { busy = true; if label.isEmpty { label = "loading" } }
+        } else if role == "text", value.count < 24, value.lowercased().hasPrefix("loading") || value.hasPrefix("جاري التحميل") || value.hasPrefix("يتم التحميل") { busy = true }
         let field = Screen.fields.contains(role)
         if !field { if label.isEmpty { label = value }; if value == label || role == "text" { value = "" } }
         if n.role == "AXButton", let own = Screen.windowButtons[n.subrole] { label = own }
@@ -299,6 +311,14 @@ final class Walker {
         return ""
     }
 
+    /// How much of the web page there is; nil without a page.
+    var pageCount: Int? { pageBox.map { spans[$0].count } }
+    /// Whether the item with this index is part of the browser itself: its window without the page, or its menu bar.
+    func isChrome(_ i: Int) -> Bool {
+        guard let pageBox else { return false }
+        return items[i].role == "mbar" || chains[i].first == pageRoot && !chains[i].contains(pageBox)
+    }
+
     /// Whether an item belongs to the web page, not to the browser around it. One that is not on the map was found in the page.
     func isInPage(_ it: Item) -> Bool {
         guard let i = items.firstIndex(where: { CFEqual($0.el, it.el) }) else { return true }
@@ -310,6 +330,11 @@ final class Walker {
         guard let box = dialogBox, !spans[box].isEmpty else { return nil }
         let inside = items[spans[box]]
         return (inside.first { $0.role == "h" } ?? inside.first { $0.role == "text" } ?? inside.first)?.label
+    }
+    /// Everything the dialog says, when `it` is one of its buttons.
+    func dialogText(around it: Item) -> String? {
+        guard let box = dialogBox, items[spans[box]].contains(where: { CFEqual($0.el, it.el) }) else { return nil }
+        return items[spans[box]].filter { $0.role == "h" || $0.role == "text" }.map(\.label).joined(separator: " ")
     }
 
     /// The item called `label`; with `near`, the one in the same row or card as that text (or right beside it).
@@ -361,11 +386,12 @@ enum Screen {
         "AXSlider": "slider", "AXMenuBarItem": "mbar", "AXMenuItem": "mitem", "AXCell": "cell", "AXSearchField": "search",
         "AXStaticText": "text", "AXHeading": "h", "AXImage": "img", "AXRow": "row", "AXDisclosureTriangle": "toggle",
         "AXIncrementor": "stepper", "AXColorWell": "color", "AXDockItem": "dock", "AXDateField": "date", "AXTimeField": "date", "AXDateTimeArea": "date",
+        "AXProgressIndicator": "busy", "AXBusyIndicator": "busy",
     ]
     static let windowButtons = ["AXCloseButton": "close window", "AXMinimizeButton": "minimize window", "AXFullScreenButton": "full screen", "AXZoomButton": "zoom window"]
     static let pressable: Set<String> = ["btn", "link", "check", "radio", "select", "menu", "tab", "mbar", "mitem", "toggle", "combo"]
     static let fields: Set<String> = ["input", "textarea", "search", "combo", "select", "slider", "stepper", "date", "password"]   // they hold a value
-    static let passive: Set<String> = ["text", "img", "h", "row", "cell"]
+    static let passive: Set<String> = ["text", "img", "h", "row", "cell", "busy"]
     static let maxItems = 320
     /// Unnamed icons whose effect we saw (zoom in / zoom out), per app and position; shown as their name next time.
     static var learned: [(pid: pid_t, at: CGPoint, name: String)] = []
@@ -413,7 +439,7 @@ enum Screen {
             if let page = tree.page, let u = AX.attr(page.el, "AXURL") as? URL {
                 url = u.absoluteString
                 header += " url=\(u.absoluteString.prefix(150))"
-                if (AX.attr(page.el, "AXLoaded") as? Bool) == false { header += " (page still loading)" }
+                if tree.busy || (AX.attr(page.el, "AXLoaded") as? Bool) == false { header += " (still loading)" }
             }
         }
         if let mb = AX.attr(ax, kAXMenuBarAttribute) { tree.walk(mb as! AXUIElement, clip: screens) }
@@ -431,7 +457,7 @@ enum Screen {
             let t = Walker(m.app, limit: 200, seconds: 0.15)
             for p in parts { t.walk(p, clip: nil) }
             t.finish()
-            let all = t.items.filter { !["text", "img", "row", "cell"].contains($0.role) && !$0.label.isEmpty && $0.label != "icon" }.map(\.name)
+            let all = t.items.filter { ($0.role == "h" || !passive.contains($0.role)) && !$0.label.isEmpty && $0.label != "icon" }.map(\.name)
             if all.isEmpty { return t.items.isEmpty ? "" : "only text" }
             return all.prefix(24).joined(separator: ", ") + (all.count > 24 || t.full ? ", …" : "")
         }

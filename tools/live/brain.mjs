@@ -3,7 +3,7 @@
 // to leave the Mac alone. How well the real eyes and hands work is what run.py tests, in the real browser.
 //
 // brain.py starts one per lane and talks to it in JSON lines: {goto} opens a page, {say, approve} gives commands and gets records.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 
@@ -16,29 +16,35 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 // ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
 
 function eyes() {
-  const PASSIVE = new Set(['text', 'img', 'h', 'row', 'cell']), FIELD = new Set(['input', 'textarea', 'combo', 'select', 'slider', 'date', 'password']);
+  const PASSIVE = new Set(['text', 'img', 'h', 'row', 'cell', 'busy']), FIELD = new Set(['input', 'textarea', 'combo', 'select', 'slider', 'date', 'password']);
   const LEAF = new Set(['btn', 'menu', 'check', 'radio', 'tab', 'mitem', 'select', 'slider', 'input', 'date', 'password']);
-  const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text' };
+  const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text', progressbar: 'busy' };
   const ids = new WeakMap(); let last = 0;
   const uid = e => { if (!ids.has(e)) ids.set(e, ++last); return ids.get(e); };
   const clean = (s, n = 70) => (s || '').replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, n);
   const low = s => clean(s, 999).toLowerCase();
   let now = null;
 
+  // Screen.iconName: Safari doesn't show what is inside a button when it is aria-hidden, so only its own id and classes can tell
+  const own = e => {
+    const l = [...e.classList].map(c => c.toLowerCase()), set = l.map(c => c.match(/^(?:lucide|fa|bi|mdi|icon)-([\w-]+)$/)?.[1]).find(Boolean);
+    return set || (e.id.length < 30 && e.id) || l.find(c => /zoom|plus|minus|close|delete|remove|add|edit|next|prev|back|left|right|up|down|search|menu|more|rotate|reset|play|pause|copy|share|send|save/.test(c)) || '';
+  };
   const nameOf = (e, role) => {
     const by = e.getAttribute('aria-labelledby');
     let n = (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' ')) || e.getAttribute('aria-label') || '';
     if (!n && e.labels?.length) { const c = e.labels[0].cloneNode(true); c.querySelectorAll('select,input,textarea,button').forEach(x => x.remove()); n = c.textContent; }
     if (!clean(n) && !FIELD.has(role)) n = e.innerText;
     if (!clean(n)) n = e.title || e.alt || e.placeholder || e.getAttribute('data-placeholder') || '';
-    if (!clean(n) && !FIELD.has(role)) { const i = e.querySelector('[class*=lucide-]'); n = i ? 'icon:' + i.getAttribute('class').match(/lucide-([\w-]+)/)[1] : PASSIVE.has(role) ? '' : 'icon'; }
+    if (!clean(n) && !FIELD.has(role)) n = PASSIVE.has(role) ? '' : 'icon' + (own(e) && ':' + own(e));
     return clean(n);
   };
   const read = e => {
     const t = e.tagName, r = e.getAttribute('role'), aria = k => e.getAttribute('aria-' + k), marks = [];
-    let role = BY_ROLE[r] || { BUTTON: 'btn', SUMMARY: 'toggle', SELECT: 'select', TEXTAREA: 'textarea', IMG: 'img' }[t] || (t === 'A' && e.href ? 'link' : /^H[1-6]$/.test(t) ? 'h' : e.isContentEditable && !e.parentElement?.isContentEditable ? 'textarea' : null);
+    let role = BY_ROLE[r] || { BUTTON: 'btn', SUMMARY: 'toggle', SELECT: 'select', TEXTAREA: 'textarea', IMG: 'img', CANVAS: 'img', PROGRESS: 'busy' }[t] || (t === 'A' && e.href ? 'link' : /^H[1-6]$/.test(t) ? 'h' : e.isContentEditable && !e.parentElement?.isContentEditable ? 'textarea' : null);
     if (t === 'INPUT') role = r === 'switch' ? 'check' : r === 'combobox' ? 'combo' : { checkbox: 'check', radio: 'radio', range: 'slider', date: 'date', password: 'password', submit: 'btn', button: 'btn' }[e.type] || 'input';
     if (!role) return null;
+    if (role === 'busy') { const at = aria('valuenow') || e.getAttribute('value'); return { role: at ? 'text' : 'busy', label: clean(`${aria('label') || (at ? '' : 'loading')} ${at || ''}`), value: '', marks, link: null }; }
     if (role === 'btn' && !['false', null].includes(aria('haspopup'))) role = 'menu';
     if (role === 'btn' && aria('pressed')) role = 'check';
     const on = e.checked ?? [aria('checked'), aria('pressed'), aria('selected')].includes('true');
@@ -54,7 +60,7 @@ function eyes() {
 
   // the items on one side of the visible part ("here", "above" or "below"), with the boxes they are in
   const collect = side => {
-    const items = [], spans = [], chains = [], chain = []; let dialog = null;
+    const items = [], spans = [], chains = [], chain = []; let dialog = null, busy = false;
     const where = r => r.bottom <= 0 ? 'above' : r.top >= innerHeight ? 'below' : 'here';
     const holds = (a, b) => a.left - 3 <= b.left && a.top - 3 <= b.top && a.right + 3 >= b.right && a.bottom + 3 >= b.bottom;
     const keep = it => {
@@ -69,12 +75,17 @@ function eyes() {
       if (it.role === 'text' && it.label.length > 2 && items.slice(-3).some(o => o.label.length > it.label.length && o.label.includes(it.label) && holds(o.r, it.r))) return;
       items.push(it); chains.push([...chain]);
     };
-    const add = (what, r, el) => { if (r.width >= 2 && r.height >= 2 && where(r) === side && what.label !== '') keep({ ...what, r, x: r.left + r.width / 2, y: r.top + r.height / 2, el, uid: uid(el) }); };
+    const add = (what, r, el) => {
+      if (what.role === 'img' && !what.label && r.width >= 48 && r.height >= 48) what.label = `photo ${Math.round(r.width)}x${Math.round(r.height)}`;
+      if (what.role === 'busy' || what.role === 'text' && what.label.length < 24 && /^(loading|جاري التحميل|يتم التحميل)/i.test(what.label)) busy = true;
+      if (r.width >= 2 && r.height >= 2 && where(r) === side && what.label !== '') keep({ ...what, r, x: r.left + r.width / 2, y: r.top + r.height / 2, el, uid: uid(el) });
+    };
     const moved = (r, x, y) => ({ left: r.left + x, right: r.right + x, top: r.top + y, bottom: r.bottom + y, width: r.width, height: r.height });
     const walk = (parent, x, y) => {
       for (const n of parent.childNodes) {
         if (n.nodeType === 3 && n.data.trim()) { const g = document.createRange(); g.selectNodeContents(n); add({ role: 'text', label: clean(n.data), value: '', marks: [], link: null }, moved(g.getBoundingClientRect(), x, y), n); continue; }
         if (n.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|svg)$/.test(n.tagName) || n.getAttribute('aria-hidden') === 'true') continue;
+        if (n.getAttribute('aria-busy') === 'true') busy = true;
         const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') continue;
         const box = spans.length, r = moved(n.getBoundingClientRect(), x, y), it = read(n);
         spans.push([items.length, 0]); chain.push(box);
@@ -104,7 +115,9 @@ function eyes() {
     for (const g of Object.values(same)) if (g.length > 1 || ['', 'icon'].includes(items[g[0]].label)) { const p = g.map(i => place(i, g)); if (g.length === 1 || new Set(p).size > 1) g.forEach((i, k) => { items[i].place = p[k]; }); }
     for (const it of items) it.name = `${it.role} "${it.label}"` + (it.value ? ` = "${it.value}"` : '') + (it.place ? ` in "${it.place}"` : '') + it.marks.map(m => ` [${m}]`).join('');
     const inside = dialog === null ? [] : items.slice(...spans[dialog]);
-    return { items, spans, chains, dialog: (inside.find(o => o.role === 'h') || inside.find(o => o.role === 'text') || inside[0])?.label };
+    const under = (a, b) => b.role === 'text' && b.r.left < a.r.right && b.r.right > a.r.left && (b.r.top - a.r.bottom > -4 && b.r.top - a.r.bottom < 40 || a.r.top - b.r.bottom > -4 && a.r.top - b.r.bottom < 70);
+    for (const it of items) if (/^photo \d+x\d+$/.test(it.label)) { const c = items.filter(o => under(it, o)).sort((a, b) => Math.abs(a.y - it.y) - Math.abs(b.y - it.y))[0]; if (c) { it.label += ' · ' + c.label.slice(0, 40); it.name = `img "${it.label}"`; } }
+    return { items, spans, chains, busy, inDialog: dialog === null ? [0, 0] : spans[dialog], said: inside.filter(o => o.role === 'h' || o.role === 'text').map(o => o.label).join(' '), dialog: (inside.find(o => o.role === 'h') || inside.find(o => o.role === 'text') || inside[0])?.label };
   };
 
   const pick = (m, label, near) => {
@@ -118,14 +131,14 @@ function eyes() {
     close.sort((a, b) => far(a) - far(b) || Math.abs(a - homes[0]) - Math.abs(b - homes[0]));
     return close.length ? m.items[close[0]] : null;
   };
-  const brief = it => ({ role: it.role, label: it.label, value: it.value, place: it.place || '', name: it.name, x: it.x, y: it.y, uid: it.uid });
+  const brief = it => ({ role: it.role, label: it.label, value: it.value, place: it.place || '', name: it.name, x: it.x, y: it.y, w: it.r.width, h: it.r.height, uid: it.uid });
 
   return {
     look() {
       now = collect('here');
       const names = side => { const l = collect(side).items, c = l.filter(o => !PASSIVE.has(o.role) || o.role === 'h').filter(o => o.label && o.label !== 'icon').map(o => o.name); return c.length ? c.slice(0, 24).join(', ') + (c.length > 24 ? ', …' : '') : l.length ? 'only text' : ''; };
       const f = document.activeElement;
-      return { title: document.title, url: location.href, dialog: now.dialog, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
+      return { title: document.title, url: location.href, dialog: now.dialog, busy: now.busy, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
     },
     /// Agent.resolve: the element a call means, or why there is none
     resolve({ id, label, near }) {
@@ -145,9 +158,10 @@ function eyes() {
       return { error: `nothing is called «${w}» on this page` + (close.length ? '. Close to it: ' + close.join(', ') : '') };
     },
     take(it) {      // scroll it into view, remember it for the hand
+      const i = now.items.indexOf(it), dialog = i >= now.inDialog[0] && i < now.inDialog[1] ? { heading: now.dialog, said: now.said } : null;
       this.el = it.el; const e = it.el.nodeType === 3 ? it.el.parentElement : it.el;
       if (it.y < 4 || it.y > innerHeight - 4) { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); it = { ...it, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
-      return brief(it);
+      return { ...brief(it), dialog };
     },
     /// Actions.set for lists, sliders and dates; null for an ordinary field
     set(text) {
@@ -202,9 +216,32 @@ class World {
     const tabs = this.ctx.pages().filter(p => p !== this.page).map(() => 'tab "Start Page"').concat(`tab "${m.title}" [selected]`);
     const extra = [...CHROME, `input "smart search field" = "${m.url.replace('http://', '').slice(0, 70)}"`, 'btn "Reload this page"', 'btn "Share"', 'btn "New Tab"', 'btn "Tab Overview"', ...tabs, ...MENUS.map(t => `mbar "${t}"`)];
     m.lines = m.items.map((it, i) => `${i + 1} ${it.name} @${Math.round(it.x)},${Math.round(it.y + 122)}`).concat(extra.map((t, i) => `${m.items.length + i + 1} ${t} @${30 + i * 40},57`));
-    m.text = `SCREEN app=Safari window="${m.title}"${m.url ? ' url=' + m.url : ''}${m.dialog ? ` dialog="${m.dialog.slice(0, 60)}"` : ''}${m.focus ? ' focus=' + m.focus : ''}\n${m.lines.join('\n')}`;
+    m.gist = `${m.url} ${m.items.map(i => i.name).join('|')}`;
+    m.text = `SCREEN app=Safari window="${m.title}"${m.url ? ' url=' + m.url : ''}${m.busy ? ' (still loading)' : ''}${m.dialog ? ` dialog="${m.dialog.slice(0, 60)}"` : ''}${m.focus ? ' focus=' + m.focus : ''}\n${m.lines.join('\n')}`;
     m.glance = (m.above ? '\nABOVE (scrolled away): ' + m.above : '') + (m.below ? '\nBELOW (scrolled away): ' + m.below : '');
     return m;
+  }
+
+  /// Look.swift: the smallest picture that answers the question. One element; or a sheet with only what has no name, cut out and
+  /// enlarged, each with its id; or, when everything has a name, the part of the window that isn't empty.
+  async picture(id) {
+    const all = this.map.items, one = all[id - 1], shot = (await this.page.screenshot({ type: 'png' })).toString('base64');
+    const plain = all.filter(i => i.label === 'icon' || i.label.startsWith('photo ')).map(i => ({ id: all.indexOf(i) + 1, x: i.x - i.w / 2, y: i.y - i.h / 2, w: i.w, h: i.h, big: i.label !== 'icon' }));
+    const box = l => { const x = Math.max(0, Math.min(...l.map(i => i.x - i.w / 2)) - 24), y = Math.max(0, Math.min(...l.map(i => i.y - i.h / 2)) - 16); return { x, y, w: Math.min(1280, Math.max(...l.map(i => i.x + i.w / 2)) + 24) - x, h: Math.min(660, Math.max(...l.map(i => i.y + i.h / 2)) + 16) - y }; };
+    const sheet = !one && plain.length > 0, area = one ? box([one]) : box(all.length ? all : [{ x: 640, y: 330, w: 1280, h: 660 }]);
+    this.seen = sheet ? null : area; this.easel ||= await (await browser.newContext()).newPage();
+    const data = await this.easel.evaluate(async ({ shot, plain, area, sheet }) => {
+      const img = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob()), c = document.createElement('canvas'), g = c.getContext('2d');
+      if (!sheet) { const k = Math.min(1, 768 / area.w); c.width = area.w * k; c.height = area.h * k; g.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, c.width, c.height); } else {
+        let x = 6, y = 0, row = 0; const at = [];
+        for (const t of plain.slice(0, 40)) { const k = t.big ? Math.min(1, 230 / t.w, 150 / t.h) : Math.min(3, 60 / t.h, 200 / t.w), w = t.w * k, h = t.h * k; if (x + w > 760) { x = 6; y += row; row = 0; } at.push({ ...t, X: x, Y: y + 22, W: w, H: h }); x += Math.max(w, 26) + 12; row = Math.max(row, h + 30); }
+        c.width = Math.max(...at.map(t => t.X + Math.max(t.W, 26))) + 6; c.height = y + row; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        for (const t of at) { g.fillStyle = '#ffe400'; g.fillRect(t.X, t.Y - 20, 8 + 10 * String(t.id).length, 18); g.fillStyle = '#000'; g.font = 'bold 15px Helvetica, Arial'; g.fillText(t.id, t.X + 4, t.Y - 6); g.drawImage(img, t.x, t.y, t.w, t.h, t.X, t.Y, t.W, t.H); }
+      }
+      return c.toDataURL('image/jpeg', 0.6).split(',')[1];
+    }, { shot, plain, area, sheet });
+    if (env.BRAIN_KEEP) writeFileSync(`${env.BRAIN_KEEP}/${Date.now()}.jpg`, Buffer.from(data, 'base64'));
+    return [{ result: sheet ? 'a sheet with everything on screen that has no name, each under its id' : one ? `a picture of ${one.name}` : 'a picture of the page', picture: data }, 0];
   }
 
   async hand(at, { double, right }) {
@@ -220,9 +257,15 @@ class World {
     }
     if (this.blank && ['click', 'read_page', 'scroll', 'scroll_to', 'drag'].includes(name)) return [{ error: 'this is an empty tab' }, 0];
     switch (name) {
+      case 'look': return this.picture(+a.id || 0);
       case 'click': {
+        if (a.x !== undefined && a.y !== undefined && !a.id) {      // something only the picture shows
+          if (!gate(risk(a.label || ''))) return [{ declined: true }, 0];
+          const v = this.seen || { x: 0, y: 0, w: 1280, h: 660 };
+          this.last = { uid: 'at', role: 'point', label: a.label || '', name: `the point ${a.x},${a.y}` }; await this.hand({ x: v.x + a.x / 1000 * v.w, y: v.y + a.y / 1000 * v.h }, a); return [{ result: `clicked at ${a.x},${a.y}` }, 1];
+        }
         const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
-        if (!gate(risk(it.label))) return [{ declined: true }, 0];
+        if (!gate(risk(it.label.startsWith('icon') ? `${it.label} ${a.label || ''}` : it.label, it.dialog?.said))) return [{ declined: true }, 0];
         this.last = it; await this.hand(it, a);
         return [{ result: `${a.double ? 'double-clicked' : a.right ? 'opened menu' : 'pressed'} ${it.name}` }, it.role === 'link' || a.double ? 2 : 1];
       }
@@ -280,19 +323,24 @@ class World {
 
 const words = l => new RegExp(l.map(w => /[\u0600-\u06ff]/.test(w) ? `(?<![\\u0600-\\u06ff])(ال)?${w}(?![\\u0600-\\u06ff])` : `\\b${w}\\b`).join('|'), 'i');
 const CRITICAL = words(P.critical), MODERATE = words(P.moderate);
-const risk = label => CRITICAL.test(label) ? 3 : MODERATE.test(label) ? 2 : 0;
+function risk(label, dialog = '') {      // Safety.risk(of:dialog:)
+  const l = label.toLowerCase().trim(), d = dialog.toLowerCase().replace(/’/g, "'");
+  if (P.final.some(f => d.includes(f)) && !P.wayOut.some(w => l === w || w.endsWith(' ') && l.startsWith(w))) return 3;
+  return CRITICAL.test(label) ? 3 : MODERATE.test(label) ? 2 : 0;
+}
 
 // ---------------------------------------------------------------- the brains
 
 class Brain {
-  usage = { in: 0, cached: 0, out: 0 }; ms = 0; turns = 0;
+  usage = { in: 0, cached: 0, out: 0 }; ms = 0; turns = 0; again = 0; slowest = 0;
+  took(t0) { const d = Date.now() - t0; this.ms += d; this.turns++; this.slowest = Math.max(this.slowest, d); }
   count(u) { if (!u) return; this.usage.in += u.promptTokenCount || 0; this.usage.cached += u.cachedContentTokenCount || 0; this.usage.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0); }
 }
 
 class Flash extends Brain {      // FlashSession: generateContent, always a function call
   contents = []; pending = [];
   text(t) { this.pending.push({ text: t }); }
-  answer(responses) { this.contents.push({ role: 'user', parts: responses.map(({ call, response }) => ({ functionResponse: { ...(call.id ? { id: call.id } : {}), name: call.name, response } })) }); }
+  answer(responses) { this.contents.push({ role: 'user', parts: responses.map(({ call, response: { picture, ...response } }) => ({ functionResponse: { ...(call.id ? { id: call.id } : {}), name: call.name, response, ...(picture ? { parts: [{ inlineData: { mimeType: 'image/jpeg', data: picture }, mediaResolution: { level: `media_resolution_${env.BRAIN_PICTURE || 'low'}` } }] } : {}) } })) }); }
   async next() {
     if (this.pending.length) { this.contents.push({ role: 'user', parts: this.pending }); this.pending = []; }
     const body = { systemInstruction: { parts: [{ text: P.system + P.flashNote }] }, contents: this.contents, tools: P.flashTools.map(g => ({ functionDeclarations: g.functionDeclarations.map(({ behavior, ...d }) => d) })),
@@ -301,8 +349,8 @@ class Flash extends Brain {      // FlashSession: generateContent, always a func
     for (let n = 1; ; n++) {
       const t0 = Date.now(), r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(MODEL ? { 'x-goog-api-key': KEY } : {}) }, body: JSON.stringify(body) }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: String(e) } }) }));
       const o = await r.json().catch(() => ({}));
-      if (!r.ok) { if (n < 6 && (r.status === 0 || r.status === 429 || r.status >= 500)) { await pause(1500 * n); continue; } throw new Error(`${r.status} ${o.error?.message || ''}`.slice(0, 300)); }
-      this.ms += Date.now() - t0; this.turns++; this.count(o.usageMetadata);
+      if (!r.ok) { if (n < 6 && (r.status === 0 || r.status === 429 || r.status >= 500)) { this.again++; await pause(1500 * n); continue; } throw new Error(`${r.status} ${o.error?.message || ''}`.slice(0, 300)); }
+      this.took(t0); this.count(o.usageMetadata);
       const parts = o.candidates?.[0]?.content?.parts || []; this.contents.push({ role: 'model', parts });
       return { calls: parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })), said: parts.filter(p => p.text && !p.thought).map(p => p.text).join('') };
     }
@@ -327,7 +375,7 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
   send(o) { this.ws.send(JSON.stringify(o)); }
   parts = [];
   text(t) { this.parts.push({ text: t }); }
-  answer(responses) { this.given = responses.map(({ call, response }) => ({ id: call.id, name: call.name, response })); }
+  answer(responses) { this.given = responses.map(({ call, response: { picture, ...response } }) => { if (picture) this.send({ realtimeInput: { video: { data: picture, mimeType: 'image/jpeg' } } }); return { id: call.id, name: call.name, response }; }); }
   async next() {
     await this.open; const t0 = Date.now(); let said = '';
     if (this.given) { this.send({ toolResponse: { functionResponses: this.given } }); this.given = null; }
@@ -336,8 +384,8 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
       while (!this.queue.length) await Promise.race([new Promise(r => { this.wake = r; }), pause(30000).then(() => this.queue.push({ closed: 'silent for 30 s' }))]);
       const m = this.queue.shift(); said += m.serverContent?.outputTranscription?.text || '';
       if (m.closed) throw new Error(m.closed);
-      if (m.toolCall) { this.ms += Date.now() - t0; this.turns++; return { calls: m.toolCall.functionCalls.map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
-      if (m.serverContent?.turnComplete) { this.ms += Date.now() - t0; this.turns++; return { calls: [], said }; }
+      if (m.toolCall) { this.took(t0); return { calls: m.toolCall.functionCalls.map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
+      if (m.serverContent?.turnComplete) { this.took(t0); return { calls: [], said }; }
     }
   }
   close() { this.ws.close(); }
@@ -378,7 +426,7 @@ class Agent {
     }
     const m = await w.look(), arabic = /[\u0600-\u06ff]/.test(say);
     this.brain.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say); this.sent = m.text;
-    const before = { ...this.brain.usage }, t0 = Date.now(); let nudged = false, idle = 0;
+    const b = this.brain, before = { ...b.usage, ms: b.ms, turns: b.turns, again: b.again }, t0 = Date.now(); let nudged = false, idle = 0;
     while (!t.end) {
       const { calls, said } = await this.brain.next();
       if (!calls.length) {
@@ -389,6 +437,7 @@ class Agent {
       await this.handle(calls, t, approve);
     }
     const u = this.brain.usage; t.tokens = { in: u.in - before.in, cached: u.cached - before.cached, out: u.out - before.out }; t.secs = (Date.now() - t0) / 1000;
+    t.model = { ms: b.ms - before.ms, turns: b.turns - before.turns, again: b.again - before.again, slowest: b.slowest };
     if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
     await pause(250); const now = await w.look();
     this.memory.push(`user said: «${say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
@@ -410,17 +459,17 @@ class Agent {
         if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); this.brain.answer(out); }
         return;
       }
-      w.last = null; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      w.last = null; const was = w.map; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
       if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
       if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
       if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
       t.trail.push(`${c.name} ${short} → ${(r.error ? 'ERROR ' + r.error : r.result || 'page').slice(0, 140)}`);
-      if (!r.error && !['read_page', 'wait'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
+      if (!r.error && !['read_page', 'wait', 'look'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
       settle = Math.max(settle, s);
       if (a.finish === true && !r.error) {
         const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
           : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
-          : c.name === 'click' && !(await this.reacts()) ? ['no effect', 'Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.'] : null;
+          : c.name === 'click' && !(await this.reacts(was)) ? ['no effect', 'Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.'] : null;
         if (!why) { t.end = 'finish'; t.result = 'done: ' + r.result; return; }
         t.guards.push('finish ignored: ' + why[0]); r.note = why[1];
       }
@@ -428,8 +477,8 @@ class Agent {
     }
     const end = out[out.length - 1].response;
     if (settle) {
-      const old = w.map, m = await this.settled(settle, old);
-      if (m.text !== this.sent) { end.screen = m.text + m.glance; const what = changes(old, m); if (what) end.changed = what; this.sent = m.text; t.still = 0; if (what) t.trail.push('   = ' + what.slice(0, 200)); }
+      const old = w.map, m = await this.settled(settle, old, settle > 1 || !!w.last);
+      if (m.text !== this.sent) { end.screen = m.text + m.glance; if (w.last && calls[calls.length - 1].name === 'click' && m.gist === old.gist) end.warning = 'the click itself changed nothing. If it should have, click it once more: the second click uses the real mouse.'; const what = changes(old, m); if (what) end.changed = what; this.sent = m.text; t.still = 0; if (what) t.trail.push('   = ' + what.slice(0, 200)); }
       else { end.screen = 'unchanged'; if (++t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); } else if (w.last) end.warning = 'nothing changed on screen. If it should have, click it once more: the second click uses the real mouse.'; }
     }
     if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''} | step ${t.steps}/${MAX_STEPS}`;
@@ -442,11 +491,16 @@ class Agent {
     if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
     return null;
   }
-  async reacts() { const old = this.world.map.text; for (let i = 0; i < 7; i++) { await pause(100); if ((await this.world.look()).text !== old) return true; } return false; }
-  async settled(kind, old) {
-    await pause(kind > 1 ? 350 : 150); let m = await this.world.look();
-    for (let i = 0; i < (kind > 1 ? 14 : 7); i++) { await pause(120); const n = await this.world.look(), still = n.text === m.text; m = n; if (still && (n.text !== old.text || i > 1)) break; }
-    return m;
+  async reacts(old) { for (let i = 0; i < 7; i++) { await pause(100); if ((await this.world.look()).gist !== old.gist) return true; } return false; }
+  /// Agent.settledMap: until something has happened, nothing new is loading and the page holds still
+  async settled(kind, old, patient) {
+    await pause(kind > 1 ? 350 : 150); const t0 = Date.now(); let m = await this.world.look();
+    for (;;) {
+      const effect = m.gist !== old.gist, spins = m.busy && !old.busy, bare = kind > 1 && !!m.url && m.items.length < 3 && !this.world.alert;
+      if (Date.now() - t0 > (!effect ? patient ? 2500 : 400 : spins || bare ? 5000 : kind > 1 ? 2000 : 1000)) return m;
+      await pause(130); const next = await this.world.look(), still = next.text === m.text; m = next;
+      if (effect && still && !spins && !bare) return m;
+    }
   }
 }
 

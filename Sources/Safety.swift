@@ -63,6 +63,19 @@ enum Safety {
         return .none
     }
 
+    /// The button that goes ahead in a dialog saying it is final ("You can't undo this") is as risky as "Delete", whatever it is
+    /// called. The way out of the dialog is not.
+    static func risk(of label: String, dialog text: String?) -> Risk {
+        let own = risk(of: label), l = label.lowercased().trimmingCharacters(in: .whitespaces)
+        guard let text = text?.lowercased().replacingOccurrences(of: "’", with: "'"), final.contains(where: text.contains) else { return own }
+        let leaves = wayOut.contains { l == $0 || $0.hasSuffix(" ") && l.hasPrefix($0) }
+        return leaves ? own : .critical
+    }
+    static let final = ["can't undo", "cannot undo", "can't be undone", "cannot be undone", "permanently", "irreversible", "no way back", "can't be recovered",
+                        "لا يمكن التراجع", "لا يمكن استرجاع", "لا يمكن استعادة", "بشكل نهائي", "نهائياً", "نهائيًا"]
+    static let wayOut = ["cancel", "close", "back", "no", "x", "keep ", "no, ", "don't ", "go back", "not now", "never mind",
+                         "إلغاء", "الغاء", "رجوع", "لا", "إغلاق", "ليس الآن", "تراجع", "لا، ", "الاحتفاظ "]
+
     static func risk(keys combo: String, focused label: String = "") -> Risk {
         let c = combo.lowercased().replacingOccurrences(of: " ", with: "")
         let alias = ["command": "cmd", "⌘": "cmd", "control": "ctrl", "option": "alt", "opt": "alt"]

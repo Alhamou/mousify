@@ -35,6 +35,7 @@ final class Agent {
     private var map: ScreenMap?
     private var lastItem: Item?                // work queue: the item of the last click or typing
     private var pressedInVain: AXUIElement?    // work queue: pressed a moment ago, and nothing on screen changed
+    private var atPress: (gist: Int, whole: Bool)?   // work queue: what was there when the last click happened
     private var lastSentHash: Int?
     private var taskActive = false
     private var steps = 0
@@ -523,8 +524,7 @@ final class Agent {
                 skipRest = "skipped: an earlier call in this turn was refused. Fix that first, then call again."
                 continue
             }
-            lastItem = nil
-            let before = map?.hash
+            lastItem = nil; atPress = nil
             let (firstResult, s) = perform(c)
             var result = firstResult
             settle = max(settle, s)
@@ -537,7 +537,7 @@ final class Agent {
                 continue
             }
             if c.args["finish"] as? Bool == true, result["error"] == nil {
-                if let why = finishBlocked(s, c, before) {
+                if let why = finishBlocked(s, c) {
                     Log.d("  ⛔ finish ignored (\(why.tag))"); guards.append("finish ignored: " + why.tag)
                     result["note"] = why.message
                 } else {
@@ -562,11 +562,16 @@ final class Agent {
         }
         if settle != .none, !cancelled, !responses.isEmpty {
             let old = map
-            let m = settledMap(settle, previous: lastSentHash)
+            let m = settledMap(settle, since: old)
             var last = responses.removeLast()
             var r = last["response"] as? [String: Any] ?? [:]
+            pressedInVain = nil
             if let m, m.hash != lastSentHash {
-                r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0; pressedInVain = nil
+                r["screen"] = m.text + Screen.glance(m); lastSentHash = m.hash; unchangedRun = 0
+                if let p = atPress, m.gist(whole: p.whole) == p.gist {      // it was scrolled to, or the browser changed something of its own
+                    pressedInVain = lastItem?.el
+                    r["warning"] = "the click itself changed nothing. If it should have, click it once more: the second click uses the real mouse."
+                }
                 if let old, let what = m.changes(since: old) {
                     r["changed"] = what; Log.d("  📐 \(what)")
                     // the unnamed icon just pressed did that: remember it, so it shows as icon:zoom-in / icon:zoom-out next time
@@ -645,7 +650,7 @@ final class Agent {
     }
 
     /// finish=true ends the task without looking at the screen again. Refuse it where that hides the result.
-    private func finishBlocked(_ s: Settle, _ c: LiveSession.Call, _ before: Int?) -> (tag: String, message: String)? {
+    private func finishBlocked(_ s: Settle, _ c: LiveSession.Call) -> (tag: String, message: String)? {
         if isQuestion, refusals < 2 {
             refusals += 1
             return ("question", "Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.")
@@ -654,19 +659,20 @@ final class Agent {
             return ("page or app loading", "Not finished: this step loads a page or opens an app. Look at the new screen first; " +
                     "then call answer (if the user must know something) or done.")
         }
-        if c.name == "click", let before, !reacts(before, within: 0.7) {
+        if c.name == "click", !reacts(within: 0.7) {
             return ("no effect", "Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.")
         }
         return nil
     }
 
-    /// Whether the screen shows something else than before, within a moment.
-    private func reacts(_ before: Int, within seconds: TimeInterval) -> Bool {
+    /// Whether the click that was just made shows an effect, within a moment.
+    private func reacts(within seconds: TimeInterval) -> Bool {
+        guard let before = atPress else { return true }
         let end = Date().addingTimeInterval(seconds)
         repeat {
             usleep(90_000)
             guard let app = Screen.targetApp() else { return true }
-            if Screen.build(app).hash != before { return true }
+            if Screen.build(app).gist(whole: before.whole) != before.gist { return true }
         } while Date() < end
         return false
     }
@@ -699,33 +705,34 @@ final class Agent {
     enum Settle: Int, Comparable { case none, light, nav, app
         static func < (a: Settle, b: Settle) -> Bool { a.rawValue < b.rawValue } }
 
-    /// Let the UI react, then read the screen again once it holds still. A fixed wait either reads a menu or sheet
-    /// half-way through its animation (the model sees "unchanged" and clicks again) or, on pages that never stop
-    /// changing (Facebook), waits far too long. So: poll until two reads in a row match, within a time budget.
-    private func settledMap(_ s: Settle, previous: Int?) -> ScreenMap? {
+    /// Let the UI react, then read the screen again once it holds still. A fixed wait reads a menu half-way through its
+    /// animation or a list before it has loaded (the model sees "unchanged" and clicks again), and waits far too long on
+    /// pages that never stop changing (Facebook). So: poll until something has changed, no new spinner turns and two reads
+    /// in a row match, each within its own time limit.
+    private func settledMap(_ s: Settle, since old: ScreenMap?) -> ScreenMap? {
         let start = Date()
         if s == .app { usleep(400_000) }
         if s >= .nav, let app = Screen.targetApp(), s == .nav || Browser.isOne(app) {
-            Screen.waitForPage(app, previousURL: map?.app == app ? map?.url : nil, timeout: 3)
+            Screen.waitForPage(app, previousURL: old?.app == app ? old?.url : nil, timeout: 3)
             usleep(120_000)
         } else if s < .nav {
             usleep(150_000)
         }
         let polled = Date()
-        // light: a menu or sheet appears within ~1 s; nav/app: a single-page app keeps building after "loaded"
-        let budget: TimeInterval = s >= .nav ? 2.0 : 1.0
-        let minWait: TimeInterval = s >= .nav ? 0.3 : 0.35      // how long "nothing changed yet" is worth waiting for
+        let patience: TimeInterval = s >= .nav || lastItem != nil ? 2.5 : 0.4     // how long "nothing has happened yet" is worth waiting for
+        let whole = atPress?.whole ?? lastItem.map { i in old.map { !$0.tree.isInPage(i) } ?? true } ?? true
+        let was = atPress?.gist ?? old?.gist(whole: whole)
         var m = refreshMap(send: false)
-        while let cur = m, Date().timeIntervalSince(polled) < budget {
-            let elapsed = Date().timeIntervalSince(start)
-            let thin = s >= .nav && cur.items.count < 25
-            if cur.hash == previous && elapsed < minWait + 0.15 || thin {
-                usleep(150_000); m = refreshMap(send: false); continue      // not changed yet / still nearly empty
-            }
-            usleep(120_000)
+        while let cur = m {
+            let effect = cur.gist(whole: whole) != was
+            let spins = cur.tree.busy && old?.tree.busy != true                   // one that was there before never stops
+            let bare = s >= .nav && (cur.tree.pageCount ?? cur.items.filter { $0.role != "mbar" }.count) < 3   // nothing has been drawn yet
+            let limit = !effect ? patience : spins || bare && cur.tree.page != nil ? 5 : s >= .nav ? 2 : 1
+            if Date().timeIntervalSince(polled) > limit { break }
+            usleep(130_000)
             guard let next = refreshMap(send: false) else { break }
             m = next
-            if next.hash == cur.hash { break }                          // stable
+            if effect, next.hash == cur.hash, !spins, !bare { break }
         }
         if Date().timeIntervalSince(start) > 2.5 { Log.d(String(format: "  (settle took %.1f s)", Date().timeIntervalSince(start))) }
         return m
@@ -789,16 +796,21 @@ final class Agent {
             guard let found else { return (["error": why], .none) }
             let double = a["double"] as? Bool ?? false, right = a["right"] as? Bool ?? false
             let what = short(found.label) + (found.place.isEmpty ? "" : " · " + short(found.place))
-            if !gate(Safety.risk(of: found.label), L("Click “\(what)”", "بدي اكبس «\(what)»"), app: m.app, at: found.center) { return declined() }
+            let dialog = m.tree.dialogText(around: found)
+            let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
+            let word = found.label.hasPrefix("icon") ? "\(found.label) \(a["label"] ?? "")" : found.label      // no name of its own: what the model takes it for
+            if !gate(Safety.risk(of: word, dialog: dialog), L("Click “\(what)”", "بدي اكبس «\(what)»") + about, app: m.app, at: found.center) { return declined() }
             status(L("Clicking “\(short(found.label, 28))”", "عم اكبس «\(short(found.label, 28))»"))
             guard let it = stillThere(found, a, m) else { return (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light) }
             lastItem = it
             point(at: it.center)
             Actions.activate(m.app)
+            let now = it.rect == found.rect ? m : Screen.build(m.app)                      // scrolling to it is not an effect yet
+            atPress = (now.gist(whole: !m.tree.isInPage(it)), !m.tree.isInPage(it))
             // pressed a moment ago and nothing happened: some controls only react to a real mouse
             let again = pressedInVain.map { CFEqual($0, it.el) } ?? false
             var how = through { Actions.click(it, double: double, right: right, real: again) }
-            if how == "pressed", ["menu", "toggle"].contains(it.role), !reacts(m.hash, within: 0.45) { how = through { Actions.click(it, real: true) } }
+            if how == "pressed", ["menu", "toggle"].contains(it.role), !reacts(within: 0.45) { how = through { Actions.click(it, real: true) } }
             return (["result": "\(how) \(it.name)"], it.role == "link" || double ? .nav : .light)
 
         case "type_text":

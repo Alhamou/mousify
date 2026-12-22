@@ -14,7 +14,7 @@ function city(k, label) {
 function calendar() {
   const first = (new Date(2027, m, 1).getDay() + 6) % 7, days = new Date(2027, m + 1, 0).getDate();
   return el('div.menu', { role: 'dialog', 'aria-label': 'Choose a date', style: 'padding:14px' }, el('div.row.between', {}, el('button.icon', { 'aria-label': 'Previous month', onclick: () => { m = Math.max(0, m - 1); draw(); } }, icon('left')), el('b', { 'aria-live': 'polite' }, `${MONTHS[m]} 2027`), el('button.icon', { 'aria-label': 'Next month', onclick: () => { m = Math.min(6, m + 1); draw(); } }, icon('right'))),
-    el('div.cal', { role: 'grid', style: 'margin-top:10px' }, Array.from({ length: first }, () => el('span')), Array.from({ length: days }, (_, i) => el('button', { onclick: () => { open = null; set({ date: `2027-${String(m + 1).padStart(2, '0')}-${String(i + 1).padStart(2, '0')}` }); } }, String(i + 1)))));
+    el('div', { role: 'grid', style: 'margin-top:10px' }, Array.from({ length: Math.ceil((first + days) / 7) }, (_, w) => el('div.cal', { role: 'row' }, Array.from({ length: 7 }, (_, d) => { const n = w * 7 + d - first + 1; return el('div', { role: 'gridcell' }, n > 0 && n <= days && el('button', { onclick: () => { open = null; set({ date: `2027-${String(m + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}` }); } }, String(n))); })))));
 }
 function draw() {
   const list = results && [...F].sort((a, b) => sort === 'price' ? a[6] - b[6] : 0);
