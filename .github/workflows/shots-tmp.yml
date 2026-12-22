@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           ./build.sh & B=$!
-          ./tools/shots/run.sh "$RUNNER_TEMP/s" --film --screen; ls "$RUNNER_TEMP/s" | wc -l
+          ./tools/shots/run.sh "$RUNNER_TEMP/s" --no-stills --screen; ls "$RUNNER_TEMP/s" | wc -l
           wait $B
       - if: always()
         run: cd "$RUNNER_TEMP/s" && mkdir j && for f in *.png; do sips -s format jpeg -s formatOptions 82 "$f" --out "j/${f%.png}.jpg" >/dev/null; done; for f in film*.jpg; do sips -s formatOptions 60 "$f" --out j/ >/dev/null; done; tar cf - -C j . | base64 -b 8000 | sed 's/^/@@/'

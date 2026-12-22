@@ -42,7 +42,7 @@ struct Desk: View {
 }
 func fresh() -> UIModel { UIModel() }
 
-for lang in Lang.allCases {
+for lang in CommandLine.arguments.contains("--no-stills") ? [] : Lang.allCases {
     Lang.current = lang
     let ar = lang == .ar
     func text(_ e: String, _ a: String) -> String { ar ? a : e }

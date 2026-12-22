@@ -508,7 +508,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     init(model: UIModel) {
         self.model = model
         host = PanelHost(rootView: PanelView(m: model))
-        host.sizingOptions = []                     // the window's size is set here, not by SwiftUI
+        host.sizingOptions = [.intrinsicContentSize]     // what the content needs; the window's size is set here (fit), not by SwiftUI
         panel = KeyPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 60),
                          styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -518,7 +518,10 @@ final class PanelController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.contentView = host
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 60))      // between the two, or the content would push the window around
+        host.frame = holder.bounds; host.autoresizingMask = [.width, .height]
+        holder.addSubview(host)
+        panel.contentView = holder
         panel.appearance = NSAppearance(named: .darkAqua)          // it is always dark: on a light Mac its menu buttons would be black on black
         super.init()
         model.onDrag = { [weak self] dragging in self?.drag(dragging) }
@@ -560,7 +563,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     private func fit(_ growing: Bool) {
         guard dragStart == nil, let main = NSScreen.screens.first else { return }
-        var size = host.fittingSize
+        var size = host.intrinsicContentSize
         if growing { size.width = max(size.width, panel.frame.width); size.height = max(size.height, panel.frame.height) }
         let kept = anchor.flatMap { a in NSScreen.screens.first { $0.frame.insetBy(dx: -2, dy: -2).contains(a) }.map { (a, $0) } }
         let (top, screen) = kept ?? (CGPoint(x: main.frame.midX, y: main.visibleFrame.maxY), main)
