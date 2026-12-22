@@ -10,11 +10,12 @@ concurrency:
   group: live-${{ github.sha }}
 jobs:
   hands:
-    runs-on: macos-26
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-15-intel]
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +25,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 8
         run: |
-          swiftc -O -swift-version 5 -target arm64-apple-macos14 $(ls Sources/*.swift | grep -v main.swift) tools/live/explore/main.swift -o /tmp/explore 2>&1 | grep -v warning | head -60
+          swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14" $(ls Sources/*.swift | grep -v main.swift) tools/live/explore/main.swift -o /tmp/explore 2>&1 | grep -v warning | head -60
           python3 tools/live/serve.py >/dev/null 2>&1 &
           sleep 1; /tmp/explore
           kill %1; osascript -e 'quit app "Safari"'; sleep 2

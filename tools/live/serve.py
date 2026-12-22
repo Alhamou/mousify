@@ -55,6 +55,7 @@ lab = Lab()
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    lab = lab
 
     def log_message(self, *_):
         pass
@@ -72,9 +73,9 @@ class Handler(BaseHTTPRequestHandler):
         u = urlsplit(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/api/state":
-            return self.reply({"run": lab.run, "state": lab.snapshot()["state"]})
+            return self.reply({"run": self.lab.run, "state": self.lab.snapshot()["state"]})
         if u.path == "/api/next":
-            return self.reply({"run": lab.run, "url": lab.url})
+            return self.reply({"run": self.lab.run, "url": self.lab.url})
         if u.path == "/api/report":                                    # a slow report, for the "wait for it" tests
             time.sleep(3)
             return self.reply({"sales": "12,480", "orders": 318})
@@ -95,19 +96,19 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size) or b"{}")
         except ValueError:
             return self.reply({"error": "bad json"}, code=400)
-        if self.path.startswith("/v1beta/models/") and lab.model:       # Mousify's Smart engine, sent here by MOUSIFY_API_BASE
-            return self.reply(lab.model(body))
+        if self.path.startswith("/v1beta/models/") and self.lab.model:       # Mousify's Smart engine, sent here by MOUSIFY_API_BASE
+            return self.reply(self.lab.model(body))
         if self.path == "/api/put":
-            lab.put(body.get("run"), body["k"], body["v"])
+            self.lab.put(body.get("run"), body["k"], body["v"])
         elif self.path == "/api/log":
-            lab.note(body.pop("run", None), body)
+            self.lab.note(body.pop("run", None), body)
         else:
             return self.reply({"error": "not found"}, code=404)
         self.reply({"ok": True})
 
 
-def start(port=8765):
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+def start(port=8765, lab=lab):
+    server = ThreadingHTTPServer(("127.0.0.1", port), type("Handler", (Handler,), {"lab": lab}))
     server.daemon_threads = True
     server.handle_error = lambda *_: None                              # a page that is left mid-request is normal here
     threading.Thread(target=server.serve_forever, daemon=True).start()

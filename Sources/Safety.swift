@@ -29,11 +29,11 @@ enum Risk: Int, Comparable {
 
 enum Safety {
     // English words match as whole words ("post" ≠ "posts"); Arabic ones match anywhere.
-    private static let critical = ["delete", "remove", "trash", "erase", "discard", "uninstall", "wipe", "destroy",
+    static let critical = ["delete", "remove", "trash", "erase", "discard", "uninstall", "wipe", "destroy",
                                    "empty trash", "pay", "buy", "purchase", "checkout", "place order", "order now", "transfer", "donate", "subscribe",
                                    "حذف", "احذف", "إزالة", "ازالة", "أزل", "سلة", "تفريغ", "دفع", "ادفع", "شراء", "اشتر",
                                    "اطلب", "تحويل", "حوّل", "اشتراك", "تبرع", "إلغاء الاشتراك"]
-    private static let moderate = ["move", "cut", "send", "post", "publish", "share", "reply", "forward", "archive",
+    static let moderate = ["move", "cut", "send", "post", "publish", "share", "reply", "forward", "archive",
                                    "sign out", "log out", "logout", "install", "allow", "replace", "merge", "deploy", "push",
                                    "نقل", "انقل", "قص", "إرسال", "ارسال", "أرسل", "ارسل", "نشر", "انشر", "مشاركة", "شارك",
                                    "الرد", "أرشف", "أرشفة", "تسجيل الخروج", "تثبيت", "سماح", "اسمح", "استبدال"]

@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 APP=build/Mousify.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-if ! out=$(swiftc -O -swift-version 5 -target arm64-apple-macos14 Sources/*.swift -o "$APP/Contents/MacOS/Mousify" 2>&1); then
+if ! out=$(swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14" Sources/*.swift -o "$APP/Contents/MacOS/Mousify" 2>&1); then
   echo "$out" | grep -v "warning:"; echo "BUILD FAILED"; exit 1
 fi
 test -x "$APP/Contents/MacOS/Mousify"

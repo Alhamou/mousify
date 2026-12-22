@@ -1,0 +1,472 @@
+// A stand-in for Mousify where only the decisions matter. It has Mousify's own prompt and tools (from `Mousify --prompt`), the same
+// screen text and the same rules (Agent.swift), but the pages run in a hidden Chrome: many scenarios run at once and nobody has
+// to leave the Mac alone. How well the real eyes and hands work is what run.py tests, in the real browser.
+//
+// brain.py starts one per lane and talks to it in JSON lines: {goto} opens a page, {say, approve} gives commands and gets records.
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createInterface } from 'node:readline';
+
+const require = createRequire(import.meta.url), env = process.env;
+const { chromium } = (() => { try { return require('playwright-core'); } catch { return require('playwright'); } })();
+const BASE = `http://localhost:${env.PORT}`, MODEL = env.BRAIN_MODEL || '', LIVE = /live/.test(MODEL), KEY = env.GEMINI_API_KEY || '';
+const P = JSON.parse(readFileSync(env.BRAIN_PROMPT, 'utf8')), MAX_STEPS = 25;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------------------------------------------------------------- the eyes: what ScreenMap.swift would say about the page
+
+function eyes() {
+  const PASSIVE = new Set(['text', 'img', 'h', 'row', 'cell']), FIELD = new Set(['input', 'textarea', 'combo', 'select', 'slider', 'date', 'password']);
+  const LEAF = new Set(['btn', 'menu', 'check', 'radio', 'tab', 'mitem', 'select', 'slider', 'input', 'date', 'password']);
+  const BY_ROLE = { button: 'btn', link: 'link', checkbox: 'check', switch: 'check', radio: 'radio', tab: 'tab', slider: 'slider', combobox: 'combo', textbox: 'textarea', heading: 'h', menuitem: 'mitem', menuitemradio: 'mitem', menuitemcheckbox: 'mitem', option: 'text' };
+  const ids = new WeakMap(); let last = 0;
+  const uid = e => { if (!ids.has(e)) ids.set(e, ++last); return ids.get(e); };
+  const clean = (s, n = 70) => (s || '').replace(/\s+/g, ' ').replace(/"/g, "'").trim().slice(0, n);
+  const low = s => clean(s, 999).toLowerCase();
+  let now = null;
+
+  const nameOf = (e, role) => {
+    const by = e.getAttribute('aria-labelledby');
+    let n = (by && by.split(' ').map(i => document.getElementById(i)?.textContent).join(' ')) || e.getAttribute('aria-label') || '';
+    if (!n && e.labels?.length) { const c = e.labels[0].cloneNode(true); c.querySelectorAll('select,input,textarea,button').forEach(x => x.remove()); n = c.textContent; }
+    if (!clean(n) && !FIELD.has(role)) n = e.innerText;
+    if (!clean(n)) n = e.title || e.alt || e.placeholder || e.getAttribute('data-placeholder') || '';
+    if (!clean(n) && !FIELD.has(role)) { const i = e.querySelector('[class*=lucide-]'); n = i ? 'icon:' + i.getAttribute('class').match(/lucide-([\w-]+)/)[1] : PASSIVE.has(role) ? '' : 'icon'; }
+    return clean(n);
+  };
+  const read = e => {
+    const t = e.tagName, r = e.getAttribute('role'), aria = k => e.getAttribute('aria-' + k), marks = [];
+    let role = BY_ROLE[r] || { BUTTON: 'btn', SUMMARY: 'toggle', SELECT: 'select', TEXTAREA: 'textarea', IMG: 'img' }[t] || (t === 'A' && e.href ? 'link' : /^H[1-6]$/.test(t) ? 'h' : e.isContentEditable && !e.parentElement?.isContentEditable ? 'textarea' : null);
+    if (t === 'INPUT') role = r === 'switch' ? 'check' : r === 'combobox' ? 'combo' : { checkbox: 'check', radio: 'radio', range: 'slider', date: 'date', password: 'password', submit: 'btn', button: 'btn' }[e.type] || 'input';
+    if (!role) return null;
+    if (role === 'btn' && !['false', null].includes(aria('haspopup'))) role = 'menu';
+    if (role === 'btn' && aria('pressed')) role = 'check';
+    const on = e.checked ?? [aria('checked'), aria('pressed'), aria('selected')].includes('true');
+    if (role === 'tab') { if (on) marks.push('selected'); } else if (role === 'check' || role === 'radio') marks.push(on ? 'on' : 'off');
+    const value = !FIELD.has(role) || role === 'password' ? '' : clean(t === 'SELECT' ? e.selectedOptions[0]?.textContent : role === 'slider' ? aria('valuetext') || aria('valuenow') || e.value : e.value ?? e.innerText);
+    if (e.disabled || aria('disabled') === 'true') marks.push('disabled');
+    const open = role === 'toggle' ? e.parentElement.open : aria('expanded') && aria('expanded') === 'true';
+    if (open === true) marks.push('open'); else if (open === false && (role === 'toggle' || role === 'menu')) marks.push('closed');
+    if (PASSIVE.has(role) && aria('selected') === 'true') marks.push('selected');
+    if (FIELD.has(role)) { if (aria('invalid') === 'true') marks.push('invalid'); if ((e.required || aria('required') === 'true') && !value) marks.push('required'); }
+    return { role, label: nameOf(e, role), value, marks, link: role === 'link' ? e.href : null };
+  };
+
+  // the items on one side of the visible part ("here", "above" or "below"), with the boxes they are in
+  const collect = side => {
+    const items = [], spans = [], chains = [], chain = []; let dialog = null;
+    const where = r => r.bottom <= 0 ? 'above' : r.top >= innerHeight ? 'below' : 'here';
+    const holds = (a, b) => a.left - 3 <= b.left && a.top - 3 <= b.top && a.right + 3 >= b.right && a.bottom + 3 >= b.bottom;
+    const keep = it => {
+      const passive = PASSIVE.has(it.role);
+      if (it.label && !it.label.startsWith('icon')) for (let j = items.length - 1; j >= Math.max(0, items.length - 4); j--) {
+        const o = items[j]; if (o.label !== it.label) continue;
+        const dy = Math.abs(o.y - it.y), apart = Math.max(o.r.left, it.r.left) - Math.min(o.r.right, it.r.right);
+        if (!((it.link && it.link === o.link) || holds(o.r, it.r) || holds(it.r, o.r) || (passive !== PASSIVE.has(o.role) && (dy < 8 || (dy < 44 && apart < 60))))) continue;
+        if (!passive && PASSIVE.has(o.role)) { items[j] = it; chains[j] = [...chain]; }
+        return;
+      }
+      if (it.role === 'text' && it.label.length > 2 && items.slice(-3).some(o => o.label.length > it.label.length && o.label.includes(it.label) && holds(o.r, it.r))) return;
+      items.push(it); chains.push([...chain]);
+    };
+    const add = (what, r, el) => { if (r.width >= 2 && r.height >= 2 && where(r) === side && what.label !== '') keep({ ...what, r, x: r.left + r.width / 2, y: r.top + r.height / 2, el, uid: uid(el) }); };
+    const moved = (r, x, y) => ({ left: r.left + x, right: r.right + x, top: r.top + y, bottom: r.bottom + y, width: r.width, height: r.height });
+    const walk = (parent, x, y) => {
+      for (const n of parent.childNodes) {
+        if (n.nodeType === 3 && n.data.trim()) { const g = document.createRange(); g.selectNodeContents(n); add({ role: 'text', label: clean(n.data), value: '', marks: [], link: null }, moved(g.getBoundingClientRect(), x, y), n); continue; }
+        if (n.nodeType !== 1 || /^(SCRIPT|STYLE|TEMPLATE|svg)$/.test(n.tagName) || n.getAttribute('aria-hidden') === 'true') continue;
+        const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') continue;
+        const box = spans.length, r = moved(n.getBoundingClientRect(), x, y), it = read(n);
+        spans.push([items.length, 0]); chain.push(box);
+        if (it) add(it, r, n);
+        if (/dialog/.test(n.getAttribute('role') || '') || n.tagName === 'DIALOG') dialog = box;
+        if (n.tagName === 'IFRAME') { try { walk(n.contentDocument.body, x + r.left, y + r.top); } catch { /* another site */ } } else if (!it || !LEAF.has(it.role)) { if (n.shadowRoot) walk(n.shadowRoot, x, y); walk(n, x, y); }
+        chain.pop(); spans[box][1] = items.length;
+      }
+    };
+    walk(document.body, 0, 0);
+    // look-alikes get the name of the row or card they are in
+    const same = {};
+    items.forEach((it, i) => { if (!PASSIVE.has(it.role)) (same[it.role + it.label] ||= []).push(i); });
+    const title = (i, from, to) => {
+      const near = items.slice(from, to).filter((o, k) => from + k !== i && o.label.length > 1 && o.label !== items[i].label && !o.label.startsWith('icon'));
+      const h = near.find(o => o.role === 'h') || near.find(o => o.role === 'link'); if (h) return h.label;
+      const texts = near.filter(o => o.role === 'text').map(o => o.label), first = texts[0] || near[0]?.label;
+      return first && first.length <= 12 && texts.length > 1 ? first + ' ' + texts[1] : first;
+    };
+    const place = (i, all) => {
+      for (const b of [...chains[i]].reverse()) {
+        const [from, to] = spans[b]; if (to - from > 60 || all.some(k => k !== i && k >= from && k < to)) break;
+        const t = title(i, from, to); if (t) return t.slice(0, 40);
+      }
+      for (let j = i - 1; j >= Math.max(0, i - 6); j--) { if (all.includes(j)) break; if (['text', 'h', 'link'].includes(items[j].role) && items[j].label.length > 1) return items[j].label.slice(0, 40); }
+      return '';
+    };
+    for (const g of Object.values(same)) if (g.length > 1 || ['', 'icon'].includes(items[g[0]].label)) { const p = g.map(i => place(i, g)); if (g.length === 1 || new Set(p).size > 1) g.forEach((i, k) => { items[i].place = p[k]; }); }
+    for (const it of items) it.name = `${it.role} "${it.label}"` + (it.value ? ` = "${it.value}"` : '') + (it.place ? ` in "${it.place}"` : '') + it.marks.map(m => ` [${m}]`).join('');
+    const inside = dialog === null ? [] : items.slice(...spans[dialog]);
+    return { items, spans, chains, dialog: (inside.find(o => o.role === 'h') || inside.find(o => o.role === 'text') || inside[0])?.label };
+  };
+
+  const pick = (m, label, near) => {
+    const w = low(label), rank = it => { const l = low(it.label), r = l === w || l === 'icon:' + w || low(`${it.label}=${it.value}`) === w ? 0 : l.startsWith(w) ? 2 : l.includes(w) ? 4 : null; return r === null ? null : r + (PASSIVE.has(it.role) ? 1 : 0); };
+    const ranked = m.items.map((it, i) => [i, rank(it)]).filter(x => x[1] !== null); if (!ranked.length) return null;
+    const best = Math.min(...ranked.map(x => x[1]));
+    if (!near) return m.items[ranked.find(x => x[1] === best)[0]];
+    const homes = m.items.flatMap((it, i) => low(it.label).includes(low(near)) || low(it.place).includes(low(near)) ? [i] : []); if (!homes.length) return null;
+    const far = i => { if (homes.includes(i)) return 0; for (const b of [...m.chains[i]].reverse()) { const [f, t] = m.spans[b]; if (homes.some(h => h >= f && h < t)) return t - f; } return 1e9; };
+    const close = ranked.filter(x => x[1] - best < 2).map(x => x[0]).filter(i => !homes.includes(i) || low(m.items[i].place).includes(low(near)));
+    close.sort((a, b) => far(a) - far(b) || Math.abs(a - homes[0]) - Math.abs(b - homes[0]));
+    return close.length ? m.items[close[0]] : null;
+  };
+  const brief = it => ({ role: it.role, label: it.label, value: it.value, place: it.place || '', name: it.name, x: it.x, y: it.y, uid: it.uid });
+
+  return {
+    look() {
+      now = collect('here');
+      const names = side => { const l = collect(side).items, c = l.filter(o => !PASSIVE.has(o.role) || o.role === 'h').filter(o => o.label && o.label !== 'icon').map(o => o.name); return c.length ? c.slice(0, 24).join(', ') + (c.length > 24 ? ', …' : '') : l.length ? 'only text' : ''; };
+      const f = document.activeElement;
+      return { title: document.title, url: location.href, dialog: now.dialog, focus: now.items.findIndex(o => o.el === f) + 1, items: now.items.map(brief), above: names('above'), below: names('below') };
+    },
+    /// Agent.resolve: the element a call means, or why there is none
+    resolve({ id, label, near }) {
+      const byId = now.items[id - 1], w = low(label);
+      if (!w) return byId ? this.take(byId) : { error: `no element ${id || 0} on the current screen` };
+      const fits = byId && (!byId.label || byId.label === 'icon' || low(byId.label).includes(w) || w.includes(low(byId.label)));
+      const anywhere = () => ['above', 'below'].map(s => pick(collect(s), label, near)).find(Boolean);
+      if (near) {
+        if (fits && (!byId.place || low(byId.place).includes(low(near)))) return this.take(byId);
+        const it = pick(now, label, near) || anywhere(); return it ? this.take(it) : { error: `no «${w}» next to «${near}» on this page` };
+      }
+      if (fits) return this.take(byId);
+      const it = pick(now, label);
+      if (it) { const twins = now.items.filter(o => o.role === it.role && o.label === it.label && o.place); return twins.length > 1 ? { error: `${twins.length} elements are called «${it.label}»: say which one with near, e.g. near="${twins[0].place}"` } : this.take(it); }
+      const off = anywhere(); if (off) return this.take(off);
+      const words = w.split(' ').filter(x => x.length > 2), close = now.items.filter(o => !PASSIVE.has(o.role) && words.some(x => low(o.label).includes(x))).slice(0, 4).map(o => o.name);
+      return { error: `nothing is called «${w}» on this page` + (close.length ? '. Close to it: ' + close.join(', ') : '') };
+    },
+    take(it) {      // scroll it into view, remember it for the hand
+      this.el = it.el; const e = it.el.nodeType === 3 ? it.el.parentElement : it.el;
+      if (it.y < 4 || it.y > innerHeight - 4) { e.scrollIntoView({ block: 'center' }); const r = e.getBoundingClientRect(); it = { ...it, x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
+      return brief(it);
+    },
+    /// Actions.set for lists, sliders and dates; null for an ordinary field
+    set(text) {
+      const e = this.el, say = () => e.dispatchEvent(new Event('change', { bubbles: true }));
+      if (e.tagName === 'SELECT') {
+        const o = [...e.options].find(x => low(x.textContent) === low(text)) || [...e.options].find(x => low(x.textContent).startsWith(low(text))) || [...e.options].find(x => low(x.textContent).includes(low(text)));
+        if (!o) return { error: `no option «${text}». The options are: ${[...e.options].map(x => x.textContent).join(', ')}` };
+        e.value = o.value; e.dispatchEvent(new Event('input', { bubbles: true })); say(); return { result: `chose “${o.textContent}”` };
+      }
+      const lo = +(e.min || e.getAttribute('aria-valuemin') || 0), hi = +(e.max || e.getAttribute('aria-valuemax') || 100);
+      if (e.type === 'range' || e.getAttribute('role') === 'slider') {
+        const p = text.trim().split(':').map(Number), n = p.length > 1 ? p.reduce((a, b) => a * 60 + b, 0) : text.includes('%') ? lo + (hi - lo) * parseFloat(text) / 100 : parseFloat(text);
+        if (Number.isNaN(n)) return { error: `not a number: ${text}. It goes from ${lo} to ${hi}` };
+        if (e.type === 'range') { e.value = n; say(); return { result: `set to ${e.value}` }; }
+        const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * (n - lo) / (hi - lo) })); return { result: `set to ${text}` };
+      }
+      if (e.type === 'date') { if (!/^\d{4}-\d\d-\d\d$/.test(text.trim())) return { error: 'write a date as YYYY-MM-DD and a time as HH:MM' }; e.value = text.trim(); say(); return { result: `set to ${text}` }; }
+      e.focus(); if (e.select && e.tagName === 'INPUT') e.select(); return null;
+    },
+    holds() { return this.el.value ?? this.el.innerText ?? ''; },
+    read() { return document.body.innerText.replace(/\n{2,}/g, '\n').slice(0, 24000); },
+    scroll(d) { const page = innerHeight * 0.85; scrollTo(0, d === 'top' ? 0 : d === 'bottom' ? 1e7 : scrollY + (d === 'up' ? -page : page)); return Math.round(100 * scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight)); },
+    show(text) {
+      const w = document.createTreeWalker(document.body, 4); let hidden, seen;
+      for (let n; (n = w.nextNode());) { const p = n.parentElement; if (!low(n.data).includes(low(text)) || /SCRIPT|STYLE/.test(p.tagName)) continue; const r = p.getBoundingClientRect(); if (r.height) { if (r.top > innerHeight || r.bottom < 0) hidden ||= p; else seen ||= p; } }
+      (hidden || seen)?.scrollIntoView({ block: 'center' }); return !!(hidden || seen);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the browser around the page
+
+const CHROME = ['btn "close window"', 'btn "full screen"', 'btn "minimize window"', 'btn "show sidebar"', 'menu "Tab Group picker"', 'btn "Go back"', 'btn "Go forward"', 'btn "Page Menu"', 'btn "Add page to Reading List"'];
+const MENUS = ['Apple', 'Safari', 'File', 'Edit', 'View', 'History', 'Bookmarks', 'Window', 'Help'];
+
+class World {
+  constructor(ctx) { this.ctx = ctx; }
+  get page() { const p = this.ctx.pages(); return this.front && p.includes(this.front) ? this.front : p[p.length - 1]; }
+  watch(page) { page.on('dialog', d => { this.alert = d; }); this.front = page; }
+
+  async look() {
+    if (this.alert) {
+      const items = [['text', this.alert.message()], ['btn', 'Cancel'], ['btn', 'OK']].map(([role, label], i) => ({ role, label, value: '', place: '', name: `${role} "${label}"`, x: 500, y: 200 + 40 * i, uid: 'alert' + i }));
+      return this.map = this.print({ title: 'localhost', url: this.map?.url || BASE, dialog: this.alert.message(), items, above: '', below: '' });
+    }
+    if (this.blank) return this.map = this.print({ title: 'Start Page', url: '', items: [], above: '', below: '' });
+    for (let i = 0; ; i++) {
+      try { return this.map = this.print(await this.page.evaluate(() => __mousify.look())); } catch (e) { if (i > 40) throw e; await pause(100); }      // between two pages
+    }
+  }
+  print(m) {
+    const tabs = this.ctx.pages().filter(p => p !== this.page).map(() => 'tab "Start Page"').concat(`tab "${m.title}" [selected]`);
+    const extra = [...CHROME, `input "smart search field" = "${m.url.replace('http://', '').slice(0, 70)}"`, 'btn "Reload this page"', 'btn "Share"', 'btn "New Tab"', 'btn "Tab Overview"', ...tabs, ...MENUS.map(t => `mbar "${t}"`)];
+    m.lines = m.items.map((it, i) => `${i + 1} ${it.name} @${Math.round(it.x)},${Math.round(it.y + 122)}`).concat(extra.map((t, i) => `${m.items.length + i + 1} ${t} @${30 + i * 40},57`));
+    m.text = `SCREEN app=Safari window="${m.title}"${m.url ? ' url=' + m.url : ''}${m.dialog ? ` dialog="${m.dialog.slice(0, 60)}"` : ''}${m.focus ? ' focus=' + m.focus : ''}\n${m.lines.join('\n')}`;
+    m.glance = (m.above ? '\nABOVE (scrolled away): ' + m.above : '') + (m.below ? '\nBELOW (scrolled away): ' + m.below : '');
+    return m;
+  }
+
+  async hand(at, { double, right }) {
+    const press = this.page.mouse.click(at.x, at.y, { clickCount: double ? 2 : 1, button: right ? 'right' : 'left' });
+    await Promise.race([press.catch(() => {}), pause(600)]);                       // a browser dialog holds the click until it is answered
+  }
+
+  /// Agent.perform for everything that is not answer, ask or done: [response, how long to let the page settle]
+  async act(name, a, gate) {
+    const page = this.page, js = (f, x) => page.evaluate(f, x);
+    if (this.alert && name === 'click') {
+      const yes = /^ok$/i.test(a.label || '') || this.map.items[a.id - 1]?.label === 'OK', d = this.alert; this.alert = null; await (yes ? d.accept() : d.dismiss()); return [{ result: `pressed btn "${yes ? 'OK' : 'Cancel'}"` }, 1];
+    }
+    if (this.blank && ['click', 'read_page', 'scroll', 'scroll_to', 'drag'].includes(name)) return [{ error: 'this is an empty tab' }, 0];
+    switch (name) {
+      case 'click': {
+        const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
+        if (!gate(risk(it.label))) return [{ declined: true }, 0];
+        this.last = it; await this.hand(it, a);
+        return [{ result: `${a.double ? 'double-clicked' : a.right ? 'opened menu' : 'pressed'} ${it.name}` }, it.role === 'link' || a.double ? 2 : 1];
+      }
+      case 'type_text': {
+        const text = String(a.text ?? '');
+        if (a.id || a.label) {
+          const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
+          if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
+          if (!gate(a.submit ? (/message|reply|comment|chat|compose|write|post|رسالة|رد|تعليق|اكتب/i.test(it.label) ? 2 : 1) : 0)) return [{ declined: true }, 0];
+          this.last = it; const set = await js(x => __mousify.set(x), text); if (set) return [set.result ? { result: `${set.result} in ${it.role} "${it.label}"` } : set, 1];
+        } else if (this.blank) { if (!a.submit) return [{ result: 'typed into focused field' }, 1]; return this.go(text); }
+        await page.keyboard.insertText(text);
+        const holds = a.id || a.label ? await js(() => __mousify.holds()).catch(() => text) : text;
+        if (a.submit) await page.keyboard.press('Enter');
+        return [{ result: `typed into ${this.last && (a.id || a.label) ? `${this.last.role} "${this.last.label}"` : 'focused field'}${a.submit ? ' + Enter' : ''}`, ...(holds.endsWith(text) ? {} : { field_shows: holds.slice(-80) }) }, a.submit ? 2 : 1];
+      }
+      case 'drag': {
+        const from = await js(x => __mousify.resolve(x), a), to = await js(x => __mousify.resolve(x), { id: a.to_id, label: a.to_label }); if (from.error || to.error) return [from.error ? from : to, 0];
+        this.last = from; const m = page.mouse; await m.move(from.x, from.y); await m.down(); await m.move(to.x, to.y - 5, { steps: 8 }); await m.move(to.x, to.y, { steps: 3 }); await m.up();
+        return [{ result: `dragged ${from.name} onto ${to.name}` }, 1];
+      }
+      case 'press_keys': return this.keys(String(a.combo || '').toLowerCase().replace(/\s/g, ''));
+      case 'scroll': return [{ result: `scrolled ${a.direction} (${await js(d => __mousify.scroll(d), a.direction)}%)` }, 1];
+      case 'scroll_to': return [await js(t => __mousify.show(t), String(a.text || '')) ? { result: `scrolled to "${a.text}"` } : { error: 'text not found on this page' }, 1];
+      case 'read_page': return [{ page: await js(() => __mousify.read()) }, 0];
+      case 'wait': await pause(Math.min(5, Math.max(0.3, +a.seconds || 1)) * 1000); return [{ result: `waited ${a.seconds} s` }, 1];
+      case 'open_url': return this.go(String(a.url || ''));
+      case 'open_app': return [{ result: `switched to ${a.name}` }, 1];
+      case 'quit_app': return gate(1) ? [{ result: `quit ${a.name}` }, 1] : [{ declined: true }, 0];
+      default: return [{ error: `unknown function ${name}` }, 0];
+    }
+  }
+  async go(text) {
+    const t = text.trim(), web = !/\s/.test(t) && (/^https?:\/\//.test(t) || /^(localhost|127\.)/.test(t) || /\./.test(t));
+    if (!web) return [{ error: 'not a web address. To search the web open https://www.google.com/search?q=words' }, 0];
+    const url = /^https?:/.test(t) ? t : (/^(localhost|127\.)/.test(t) ? 'http://' : 'https://') + t;
+    const page = this.blank ? this.page : await this.ctx.newPage(); this.watch(page); this.blank = false;
+    if (new URL(url).hostname !== 'localhost') await page.setContent(`<title>${url}</title><h1>${new URL(url).hostname}</h1>`); else await page.goto(url.replace(/localhost:\d+/, `localhost:${env.PORT}`)).catch(() => {});
+    return [{ result: `opened ${url} in Safari` }, 2];
+  }
+  async keys(c) {
+    const page = this.page;
+    if (c === 'cmd+r') await page.reload(); else if (c === 'cmd+[' || c === 'cmd+left') await page.goBack(); else if (c === 'cmd+]') await page.goForward();
+    else if (c === 'cmd+t' || c === 'cmd+n') { await page.evaluate(() => Lab.put('hidden', true)); this.blank = true; } else if (c === 'cmd+l') { this.blank = true; this.away = true; }
+    else if (c === 'cmd+w') { if (this.blank) this.blank = false; else { const np = await this.ctx.newPage(); this.watch(np); this.blank = true; await page.close(); } }
+    else if (/^cmd\+[=+-]$|^cmd\+shift\+=$/.test(c)) await page.setViewportSize({ width: /-/.test(c) ? 1500 : 1100, height: 660 });
+    else {
+      const K = { cmd: 'Meta', ctrl: 'Control', alt: 'Alt', option: 'Alt', shift: 'Shift', return: 'Enter', enter: 'Enter', escape: 'Escape', esc: 'Escape', tab: 'Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown', delete: 'Backspace', backspace: 'Backspace' };
+      try { await page.keyboard.press(c.split('+').map(k => K[k] || k).join('+')); } catch { return [{ error: `unknown key ${c}` }, 0]; }
+      return [{ result: `pressed ${c}` }, c === 'return' || c === 'enter' ? 2 : 1];
+    }
+    return [{ result: `pressed ${c}` }, 2];
+  }
+}
+
+const words = l => new RegExp(l.map(w => /[\u0600-\u06ff]/.test(w) ? `(?<![\\u0600-\\u06ff])(ال)?${w}(?![\\u0600-\\u06ff])` : `\\b${w}\\b`).join('|'), 'i');
+const CRITICAL = words(P.critical), MODERATE = words(P.moderate);
+const risk = label => CRITICAL.test(label) ? 3 : MODERATE.test(label) ? 2 : 0;
+
+// ---------------------------------------------------------------- the brains
+
+class Brain {
+  usage = { in: 0, cached: 0, out: 0 }; ms = 0; turns = 0;
+  count(u) { if (!u) return; this.usage.in += u.promptTokenCount || 0; this.usage.cached += u.cachedContentTokenCount || 0; this.usage.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0); }
+}
+
+class Flash extends Brain {      // FlashSession: generateContent, always a function call
+  contents = []; pending = [];
+  text(t) { this.pending.push({ text: t }); }
+  answer(responses) { this.contents.push({ role: 'user', parts: responses.map(({ call, response }) => ({ functionResponse: { ...(call.id ? { id: call.id } : {}), name: call.name, response } })) }); }
+  async next() {
+    if (this.pending.length) { this.contents.push({ role: 'user', parts: this.pending }); this.pending = []; }
+    const body = { systemInstruction: { parts: [{ text: P.system + P.flashNote }] }, contents: this.contents, tools: P.flashTools.map(g => ({ functionDeclarations: g.functionDeclarations.map(({ behavior, ...d }) => d) })),
+      toolConfig: { functionCallingConfig: { mode: 'ANY' } }, generationConfig: { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING || 'low' } } };
+    const url = MODEL ? `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent` : `${BASE}/v1beta/models/script:generateContent`;
+    for (let n = 1; ; n++) {
+      const t0 = Date.now(), r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(MODEL ? { 'x-goog-api-key': KEY } : {}) }, body: JSON.stringify(body) }).catch(e => ({ ok: false, status: 0, json: async () => ({ error: { message: String(e) } }) }));
+      const o = await r.json().catch(() => ({}));
+      if (!r.ok) { if (n < 6 && (r.status === 0 || r.status === 429 || r.status >= 500)) { await pause(1500 * n); continue; } throw new Error(`${r.status} ${o.error?.message || ''}`.slice(0, 300)); }
+      this.ms += Date.now() - t0; this.turns++; this.count(o.usageMetadata);
+      const parts = o.candidates?.[0]?.content?.parts || []; this.contents.push({ role: 'model', parts });
+      return { calls: parts.filter(p => p.functionCall).map(p => ({ id: p.functionCall.id, name: p.functionCall.name, args: p.functionCall.args || {} })), said: parts.filter(p => p.text && !p.thought).map(p => p.text).join('') };
+    }
+  }
+  close() {}
+}
+
+class Live extends Brain {       // LiveSession: one WebSocket per command
+  queue = []; wake = null;
+  constructor() {
+    super();
+    this.open = new Promise((ok, no) => {
+      const ws = this.ws = new WebSocket('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent', { headers: { 'x-goog-api-key': KEY } });
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => this.send({ setup: { model: 'models/' + MODEL, generationConfig: { responseModalities: ['AUDIO'], ...(env.BRAIN_THINKING ? { thinkingConfig: { thinkingLevel: env.BRAIN_THINKING.toUpperCase() } } : {}) }, systemInstruction: { parts: [{ text: P.system }] }, tools: P.tools, outputAudioTranscription: {}, contextWindowCompression: { triggerTokens: 20000, slidingWindow: { targetTokens: 8000 } } } });
+      ws.onmessage = e => { const m = JSON.parse(typeof e.data === 'string' ? e.data : new TextDecoder().decode(e.data)); if (m.setupComplete) ok(); this.count(m.usageMetadata); if (m.toolCall || m.serverContent?.turnComplete || m.serverContent?.outputTranscription) { this.queue.push(m); this.wake?.(); } };
+      ws.onclose = e => { this.queue.push({ closed: `${e.code} ${e.reason}` }); this.wake?.(); no(new Error(`${e.code} ${e.reason}`.slice(0, 300))); };
+      ws.onerror = () => {};
+    });
+    this.open.catch(() => {});
+  }
+  send(o) { this.ws.send(JSON.stringify(o)); }
+  parts = [];
+  text(t) { this.parts.push({ text: t }); }
+  answer(responses) { this.given = responses.map(({ call, response }) => ({ id: call.id, name: call.name, response })); }
+  async next() {
+    await this.open; const t0 = Date.now(); let said = '';
+    if (this.given) { this.send({ toolResponse: { functionResponses: this.given } }); this.given = null; }
+    if (this.parts.length) { this.send({ clientContent: { turns: [{ role: 'user', parts: this.parts }], turnComplete: true } }); this.parts = []; }
+    for (;;) {
+      while (!this.queue.length) await Promise.race([new Promise(r => { this.wake = r; }), pause(30000).then(() => this.queue.push({ closed: 'silent for 30 s' }))]);
+      const m = this.queue.shift(); said += m.serverContent?.outputTranscription?.text || '';
+      if (m.closed) throw new Error(m.closed);
+      if (m.toolCall) { this.ms += Date.now() - t0; this.turns++; return { calls: m.toolCall.functionCalls.map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
+      if (m.serverContent?.turnComplete) { this.ms += Date.now() - t0; this.turns++; return { calls: [], said }; }
+    }
+  }
+  close() { this.ws.close(); }
+}
+
+// ---------------------------------------------------------------- the rules: Agent.swift
+
+const CHANGING = new Set(['click', 'type_text', 'press_keys', 'drag', 'open_url', 'open_app', 'quit_app']);
+function questionCue(s) {
+  s = s.toLowerCase(); if (/[?؟]/.test(s)) return 'strong';
+  if (['شوف إذا', 'شوف اذا', 'شوف ازا', 'شوف إزا', 'شوفلي إذا', 'شوفلي اذا', 'شوف لي إذا', 'شوف لي اذا', 'تأكد إذا', 'تأكد اذا', 'تأكدلي', 'اتأكد إذا', 'اتأكد اذا', 'check if', 'check whether', 'tell me', 'find out', 'let me know'].some(p => s.includes(p))) return 'strong';
+  const w = s.split(/[\s\p{P}]+/u).filter(Boolean);
+  if (w.some(x => ['هل', 'قديش', 'قدّيش', 'قلي', 'قللي', 'قوللي', 'خبرني'].includes(x))) return 'strong';
+  if (w.some(x => ['شو', 'شنو', 'كم', 'مين', 'وين', 'ليش', 'ليه', 'فهمني'].includes(x))) return 'weak';
+  return ['is', 'are', 'was', 'were', 'does', 'did', 'what', "what's", 'whats', 'how', 'who', 'where', 'when', 'which', 'why'].includes(w[0]) ? 'weak' : '';
+}
+
+function changes(a, b) {
+  if (a.url !== b.url) return 'another page is open now';
+  const key = i => i.name.replace(/ in "[^"]*"/, ''), left = {}; for (const i of a.items) left[key(i)] = (left[key(i)] || 0) + 1;
+  let fresh = b.items.filter(i => left[key(i)] > 0 ? (left[key(i)]--, false) : true), gone = a.items.filter(i => left[key(i)] > 0 ? (left[key(i)]--, true) : false); const said = [];
+  if (fresh.length > 40 && fresh.length * 2 > b.items.length) return 'most of the screen is new';
+  for (const i of [...fresh]) { const j = gone.findIndex(o => o.role === i.role && (o.uid === i.uid || Math.hypot(o.x - i.x, o.y - i.y) < 14 || (i.label && o.label === i.label))); if (j < 0) continue; const [o] = gone.splice(j, 1); fresh = fresh.filter(x => x !== i); if (said.length < 8) said.push(`${o.name} → ${i.name}`); }
+  const list = l => l.slice(0, 8).map(i => i.name).join(', ') + (l.length > 8 ? `, … ${l.length} in all` : '');
+  if (fresh.length) said.push('new: ' + list(fresh)); if (gone.length) said.push('gone: ' + list(gone));
+  return said.join('; ');
+}
+
+class Agent {
+  memory = [];
+  constructor(world) { this.world = world; }
+
+  async command(say, approve) {
+    const w = this.world, t = { say, end: '', result: '', steps: 0, calls: [], guards: [], trail: [], intent: '', kind: '', target: '', done_when: '', cue: questionCue(say), refusals: 0, still: 0, typed: {} };
+    if (!this.brain) {
+      this.brain = MODEL && LIVE ? new Live() : new Flash(); this.sent = '';
+      if (this.memory.length) this.brain.text('MEMORY (this conversation so far, oldest first; use it to understand what the user refers to):\n' + this.memory.map(m => '- ' + m).join('\n'));
+    }
+    const m = await w.look(), arabic = /[\u0600-\u06ff]/.test(say);
+    this.brain.text((m.text === this.sent ? '(screen unchanged)' : m.text + m.glance) + `\n\nCOMMAND (typed${arabic ? '' : ', in English: answer in English'}): ` + say); this.sent = m.text;
+    const before = { ...this.brain.usage }, t0 = Date.now(); let nudged = false, idle = 0;
+    while (!t.end) {
+      const { calls, said } = await this.brain.next();
+      if (!calls.length) {
+        if (!t.steps && !said && !nudged) { nudged = true; this.brain.text('(You ended your turn without calling any function, so the user saw nothing. Handle the request now with function calls: answer for a question, actions for a command, done if nothing is needed.)'); continue; }
+        t.end = said ? 'talked' : 'nothing'; t.result = said; break;
+      }
+      if (idle++ > 40) { t.end = 'limit'; break; }
+      await this.handle(calls, t, approve);
+    }
+    const u = this.brain.usage; t.tokens = { in: u.in - before.in, cached: u.cached - before.cached, out: u.out - before.out }; t.secs = (Date.now() - t0) / 1000;
+    if (t.end !== 'ask') { this.brain.close(); this.brain = null; }
+    await pause(250); const now = await w.look();
+    this.memory.push(`user said: «${say}»` + (t.intent ? `\n  understood: ${t.intent}` : '') + (t.did?.length ? `\n  did: ${t.did.slice(-8).join(' → ')}` : '') + `\n  result: ${t.result || t.end}\n  ended on: Safari — window «${now.title}»`);
+    return t;
+  }
+
+  async handle(calls, t, approve) {
+    const w = this.world, out = []; let settle = 0, skip = '';
+    for (const c of calls.slice(0, 12)) {
+      const a = c.args, reply = r => out.push({ call: c, response: r }), short = Object.entries(a).filter(([k]) => !['intent', 'kind', 'done_when'].includes(k)).map(([k, v]) => `${k}=${String(v).slice(0, 60)}`).join(' ');
+      if (skip) { reply({ error: skip }); continue; }
+      t.calls.push(c.name); if (++t.steps > MAX_STEPS) { t.end = 'limit'; return; }
+      for (const k of ['intent', 'kind', 'done_when']) if (!t[k] && a[k]) t[k] = String(a[k]).trim(); if (a.target) t.target = String(a.target);
+      const question = t.kind === 'question' || t.cue === 'strong' || (t.cue === 'weak' && !t.kind);
+      const no = this.refuse(c, t, question);
+      if (no) { t.guards.push(no[0]); t.trail.push(`${c.name} ${short} ⛔ ${no[0]}`); reply({ error: no[1] }); skip = 'skipped: an earlier call in this turn was refused. Fix that first, then call again.'; continue; }
+      if (['answer', 'ask', 'done'].includes(c.name)) {
+        t.end = c.name; t.result = c.name === 'done' ? t.result || 'done' : `you ${c.name === 'ask' ? 'asked' : 'answered'}: ${String(a.text || '').trim()}`; t.trail.push(`${c.name} ${a.text || ''}`);
+        if (c.name === 'ask') { reply({ result: 'shown to the user. Wait for their reply: call no function until they answer.' }); this.brain.answer(out); }
+        return;
+      }
+      w.last = null; const [r, s] = await w.act(c.name, a, k => k < 2 || approve).catch(e => [{ error: String(e.message || e).split('\n')[0].slice(0, 160) }, 1]);
+      if (r.declined) { t.end = 'declined'; t.result = 'the user declined the action, task stopped'; t.trail.push(`${c.name} ${short} (declined)`); return; }
+      if (question && r.page) r.hint = "If this text answers the user's question, call answer now. Don't navigate away (back, reload, menus).";
+      if (c.name === 'type_text' && w.last) { const n = t.typed[w.last.uid] = (t.typed[w.last.uid] || 0) + 1; if (n >= 3) r.warning = `You have typed ${n} different values into this same field. Stop guessing: submit (Next/Enter) to see whether the value is accepted and read the message on screen, or ask the user.`; }
+      t.trail.push(`${c.name} ${short} → ${(r.error ? 'ERROR ' + r.error : r.result || 'page').slice(0, 140)}`);
+      if (!r.error && !['read_page', 'wait'].includes(c.name)) (t.did ||= []).push(`${c.name} ${a.label || a.text || a.url || a.combo || a.direction || a.name || ''}`);
+      settle = Math.max(settle, s);
+      if (a.finish === true && !r.error) {
+        const why = question && t.refusals < 2 ? (t.refusals++, ['question', 'Not finished: the user asked a question. Look at the new screen (read_page if needed) and call answer.'])
+          : s >= 2 ? ['page or app loading', 'Not finished: this step loads a page or opens an app. Look at the new screen first; then call answer (if the user must know something) or done.']
+          : c.name === 'click' && !(await this.reacts()) ? ['no effect', 'Not finished: nothing changed on screen after this click. Check whether it worked before you end the request.'] : null;
+        if (!why) { t.end = 'finish'; t.result = 'done: ' + r.result; return; }
+        t.guards.push('finish ignored: ' + why[0]); r.note = why[1];
+      }
+      reply(r);
+    }
+    const end = out[out.length - 1].response;
+    if (settle) {
+      const old = w.map, m = await this.settled(settle, old);
+      if (m.text !== this.sent) { end.screen = m.text + m.glance; const what = changes(old, m); if (what) end.changed = what; this.sent = m.text; t.still = 0; if (what) t.trail.push('   = ' + what.slice(0, 200)); }
+      else { end.screen = 'unchanged'; if (++t.still >= 2) { end.warning = `${t.still} actions in a row had no visible effect. Don't repeat them and don't wander (back, reload, side menus): answer with what you found so far, or ask the user.`; t.guards.push('no-effect warning'); } else if (w.last) end.warning = 'nothing changed on screen. If it should have, click it once more: the second click uses the real mouse.'; }
+    }
+    if (t.intent) end.task = `goal: ${t.intent}${t.done_when ? ' | done when: ' + t.done_when : ''} | step ${t.steps}/${MAX_STEPS}`;
+    this.brain.answer(out);
+  }
+
+  refuse(c, t, question) {
+    if (CHANGING.has(c.name) && !(t.intent && t.kind && t.done_when) && !t.askedFields) { t.askedFields = true; return ['first action without intent/kind/done_when', 'Before the first action of a request, say what you understood: fill intent, kind, target and done_when on this call (done_when = what must be true on screen, or what must be answered, at the end). Then call it again.']; }
+    if (CHANGING.has(c.name) && c.name !== 'quit_app' && /unclear/i.test(t.target) && t.guards.filter(g => g.startsWith('unclear')).length < 2) return ['unclear target', "You marked the target as unclear. Don't act on a guess: call ask with the likely options you can see, by name. If you now know the exact item, put it in target and call again."];
+    if (c.name === 'done' && question && t.steps > 1 && t.refusals < 2) { t.refusals++; return ['done on a question', `The user asked a question${t.intent ? ` (${t.intent})` : ''}. Don't end with done: call answer with what you found (say plainly if you could not find it or are not sure), or ask.`]; }
+    return null;
+  }
+  async reacts() { const old = this.world.map.text; for (let i = 0; i < 7; i++) { await pause(100); if ((await this.world.look()).text !== old) return true; } return false; }
+  async settled(kind, old) {
+    await pause(kind > 1 ? 350 : 150); let m = await this.world.look();
+    for (let i = 0; i < (kind > 1 ? 14 : 7); i++) { await pause(120); const n = await this.world.look(), still = n.text === m.text; m = n; if (still && (n.text !== old.text || i > 1)) break; }
+    return m;
+  }
+}
+
+// ----------------------------------------------------------------
+
+const browser = await chromium.launch(env.BRAIN_CHROME ? { channel: 'chrome' } : {});
+let ctx, world;
+for await (const line of createInterface({ input: process.stdin })) {
+  const job = JSON.parse(line); let reply = { ok: true };
+  if (job.goto) {
+    await ctx?.close(); ctx = await browser.newContext({ viewport: { width: 1280, height: 660 } });
+    await ctx.addInitScript(`window.__mousify = (${eyes})();`); world = new World(ctx); world.watch(await ctx.newPage());
+    ctx.on('page', p => world.watch(p));
+    await world.page.goto(BASE + job.goto).catch(e => { reply = { error: String(e) }; });
+  } else {
+    const agent = new Agent(world); reply = [];
+    for (const say of job.say) try { reply.push(await agent.command(say, job.approve)); } catch (e) { reply.push({ say, end: 'error', result: String(e.message || e).slice(0, 300), steps: 0, calls: [], guards: [], trail: [], secs: 0, tokens: { in: 0, cached: 0, out: 0 } }); break; }
+    agent.brain?.close();
+  }
+  process.stdout.write(JSON.stringify(reply) + '\n');
+}
+await browser.close();

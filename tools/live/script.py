@@ -134,7 +134,8 @@ class Script:
 
     def do_click(self, st):
         more = {k: True for k in ("double", "right") if st.get(k)}
-        if self.knows("click", "near") and norm(st["on"]) in self.away and not self.spot(st["on"], st.get("near"), st.get("role")):
+        known = norm(st["on"]) in self.away and norm(st.get("near")) in self.away
+        if self.knows("click", "near") and known and not self.spot(st["on"], st.get("near"), st.get("role")):
             near = {"near": st["near"]} if st.get("near") else {}               # known to be further down: no need to scroll first
             yield from self.call("click", {"label": st["on"], **near, **more})
             return
