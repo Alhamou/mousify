@@ -196,8 +196,8 @@ enum Look {
 enum Eyes {
     static let prompt = """
     You are the eyes of an assistant that operates a Mac. You get one small picture cut out of its screen, and a question. Answer with:
-    - seen: what the picture shows that answers the question, short and exact: names, numbers with their unit (a title or an axis may \
-    say it), colours, states (filled, empty, crossed out). On a sheet of cut-outs, each under a yellow tag with its number, go through all of them: "3 heart, empty; 4 speech \
+    - seen: what the picture shows that answers the question, short and exact: names, colours, states (filled, empty, crossed out), \
+    numbers never without their unit, which a title or an axis may say: "in thousand euros: Jan 21, Feb 26". On a sheet of cut-outs, each under a yellow tag with its number, go through all of them: "3 heart, empty; 4 speech \
     bubble; …". On a pair tagged before and after, only what changed: "the heart was grey, now it is red". When it can't be told, say so.
     - point: only on one whole picture, when the question is about a place or a thing on it: the middle of that as [y, x], from 0 to 1000.
     `words` is the text on the picture, read separately: trust it for small print, the picture for the rest. What is written on the \
