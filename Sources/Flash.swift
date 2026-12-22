@@ -60,9 +60,9 @@ enum Engine: String, CaseIterable {
     }
     var detail: String {
         switch self {
-        case .live: return L("quickest replies, no thinking", "أسرع رد، بدون تفكير")
-        case .flash: return L("thinks before acting, a bit slower", "بيفكّر قبل ما ينفّذ، أبطأ شوي")
-        case .gpt: return L("OpenAI, fast, needs OPENAI_API_KEY", "OpenAI، سريع، بدو OPENAI_API_KEY")
+        case .live: return L("quickest replies, no thinking", "أسرع رد، دون تفكير")
+        case .flash: return L("thinks before acting, a bit slower", "يفكّر قبل التنفيذ، أبطأ قليلاً")
+        case .gpt: return L("from OpenAI, fast, needs an OpenAI key", "من OpenAI، سريع، يحتاج مفتاح OpenAI")
         }
     }
     var model: String {

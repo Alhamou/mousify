@@ -15,7 +15,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.3.0</string>
+	<string>1.4.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
@@ -24,7 +24,20 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ar</string>
+	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Mousify يسمع أوامرك الصوتية ويبعتها للنموذج اللي اخترته.</string>
+	<string>Mousify hears your spoken commands and sends them to the model you picked.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Mousify saves screenshots and puts files into folders here when you ask for it.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Mousify saves screenshots and puts files into folders here when you ask for it.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Mousify saves screenshots and puts files into folders here when you ask for it.</string>
 </dict>
 </plist>

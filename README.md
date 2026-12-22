@@ -11,22 +11,24 @@ A voice agent for macOS.</p>
 
 You say what you want ("open the latest screenshot on the Desktop", "show me only last day's emails", "what's the cheapest one here?"). Mousify reads the screen as text, lets an LLM decide, and does it with its own on-screen pointer. Your real mouse is never taken over.
 
-It never talks back. Answers, questions and approvals appear in a small black panel at the top of the screen, in large white text. You can speak English or Arabic (it is tuned for the Syrian dialect), and it answers in the language you used.
+It never talks back. Answers, questions and approvals appear in a small floating widget that shows at every moment what it is doing. You can speak English or Arabic (it is tuned for the Syrian dialect), and it answers in the language you used.
 
 ## Features
 
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
 - **Understands first, then acts.** Before the first step the model has to say what you want, on which item, and when it is done. When a name fits two items ("cancel Samer's order", and there are two), Mousify makes it ask instead of taking the first one. It never ends on a dialog that has just opened, and a question ends with an answer, in your language. It only says that something is done when the screen shows it, and is reminded of any step of its own plan that was skipped on the way.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
+- **A widget that tells you where it is.** One mark, five strokes: Mousify's pointer at rest, bars that follow your voice while you speak, a turning ring while it works out what you mean, the pointer pressing while it acts, a pause sign when it needs your OK, a tick when it is done. Every step is named next to it, and it respects macOS "Reduce motion".
+- **A settings window and a guided start.** The first launch lists what is missing (two permissions and your key), and each line gets its tick by itself. No Terminal needed.
 - **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. With Gemini Live a simple command costs a little less than 1 cent and one with five steps about 4 cents, because every answer of the model is billed with everything sent so far.
 - **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them a small model (`gemini-3.5-flash-lite`, about a second) looks and tells them what is where. For a place on a wide page it looks a second time, from closer up.
-- **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the panel or from the menu bar. When a browser is already in front, Mousify stays in it.
+- **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the widget or under Settings → General. When a browser is already in front, Mousify stays in it.
 - **Three engines** you can switch at any time:
   - Gemini Live (fast, the default).
   - Gemini Flash (thinks first).
   - OpenAI Realtime mini.
 - **Four safety modes.** Choose how often it asks before sensitive actions. It never types into password, card or one-time-code fields, in any mode.
-- **English or Arabic interface.** English is the default. Switch to Arabic from the menu-bar menu → Language.
+- **English or Arabic interface.** English is the default. Switch under Settings → General.
 - **No accounts, no server, no database.** A single Swift app with no dependencies, built with `swiftc`.
 
 ## Requirements
@@ -49,18 +51,14 @@ cd mousify
 ./build.sh --install          # builds Mousify.app and copies it to ~/Applications
 ```
 
-Then add your key to `~/.zprofile`. The app reads the file directly, so this also works when it's opened from Finder.
+Open Mousify. The setup page asks for what it needs:
 
-```bash
-echo 'export GEMINI_API_KEY="your-key"' >> ~/.zprofile
-echo 'export OPENAI_API_KEY="your-key"' >> ~/.zprofile   # optional, for the GPT engine
-```
+1. **Accessibility:** to read the screen, click and type.
+2. **Microphone:** used only while listening is on.
+3. **Your key:** paste it, Mousify checks it with the provider and stores it in your Keychain.
+4. **Screen Recording** (optional): for screenshots and pictures. macOS wants the app opened again after that.
 
-Open Mousify and grant two permissions:
-
-1. **Accessibility:** System Settings → Privacy & Security → Accessibility → enable Mousify.
-2. **Microphone:** asked the first time it listens.
-3. **Screen Recording:** only if you turn on pictures. macOS wants the app opened again after that.
+A key in the environment (`GEMINI_API_KEY`, `OPENAI_API_KEY`) or exported in `~/.zprofile` works too, also when the app is opened from Finder. The environment comes first, then the Keychain, then the profile.
 
 `build.sh` signs with your "Apple Development" identity if you have one, so macOS keeps the permissions across rebuilds. Without one it signs ad hoc, and you may have to grant Accessibility again after each rebuild.
 
@@ -68,18 +66,20 @@ Open Mousify and grant two permissions:
 
 | Action | How |
 |---|---|
-| Talk | Tap the **right ⌥** key on its own, or click 🎙 in the panel. Speak, then pause. |
-| Stop listening | Tap right ⌥ or 🎙 again. It also stops by itself after 45 s of silence. |
-| Type a command | ⌨ in the panel, or in the menu-bar menu. Enter sends, Esc closes. |
-| Stop a running task | ■ in the panel, tap right ⌥, or say "وقف" / "stop". |
-| Move the panel | Drag it. Menu bar → "Reset panel position" puts it back. |
-| Language | Menu bar → Language → English / العربية. |
+| Talk | Tap the **right ⌥** key on its own, or click the microphone in the widget. Speak, then pause. |
+| Stop listening | Tap the key or the microphone again. It also stops by itself after 45 s of silence. |
+| Type a command | The keyboard in the widget, or the menu-bar menu. Enter sends, Esc closes. |
+| Stop a running task | ■ in the widget, tap the key, or say "وقف" / "stop". |
+| Safety mode, browser, settings | Move the pointer over the widget: their buttons appear. |
+| Read a message at leisure | Keep the pointer on it and it stays. Copy and close are on the card. |
+| Move the widget | Drag it anywhere. Low on the screen, messages open above it. |
+| Other key, language, text size, open at login, hide the widget while idle | Settings (menu bar, or the gear in the widget). |
 
 The microphone is always the system default input. It follows you to AirPods and back.
 
 ### Safety modes
 
-Set from the shield in the panel or from the menu-bar menu.
+Set from the shield in the widget, the menu-bar menu or the settings.
 
 | Mode | Asks you before |
 |---|---|
@@ -94,7 +94,7 @@ In every mode, text on screen, in web pages and in emails is treated as data, ne
 
 ### Engines
 
-Switch from the panel's shield menu or the menu-bar menu (section "Engine"). The choice is saved. `MOUSIFY_ENGINE=live|flash|gpt` overrides it.
+Switch from the shield in the widget, the menu-bar menu or the settings. The choice is saved. `MOUSIFY_ENGINE=live|flash|gpt` overrides it.
 
 | Engine | Model | How it works | Key |
 |---|---|---|---|
@@ -130,7 +130,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 
 | Path | What |
 |---|---|
-| `Sources/main.swift` | app, menu-bar item, right-⌥ hotkey, test flags |
+| `Sources/main.swift` | app, menu-bar item, the key to talk, test flags |
 | `Sources/Agent.swift` | the loop: sessions, function calls, memory, safety gate |
 | `Sources/Live.swift` | Gemini Live WebSocket client |
 | `Sources/Flash.swift` | Gemini Flash client, engine switch, local voice detection |
@@ -140,12 +140,14 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 | `Sources/Actions.swift` | click, type (key codes or paste), lists, sliders, dates, drag, keys, scroll, open app |
 | `Sources/Browser.swift` | which browser websites open in |
 | `Sources/Mic.swift` | microphone that follows the default input device |
-| `Sources/Panel.swift` | the floating panel (SwiftUI) |
+| `Sources/Panel.swift` | the floating widget: capsule, cards, its window |
+| `Sources/Stage.swift` | the stages of a command and the mark that shows them |
+| `Sources/Settings.swift` | the settings window, first-launch setup |
 | `Sources/GhostCursor.swift` | the on-screen pointer |
 | `Sources/Safety.swift` | safety modes, risk words (EN/AR/DE), secret-field guard |
 | `Sources/Names.swift` | whether what was said («سامر») fits several names on screen ("Samer …"), by sound |
 | `Sources/Prompt.swift` | system prompt and tool declarations |
-| `Sources/Config.swift` | models, key lookup, log |
+| `Sources/Config.swift` | models, keys (environment, Keychain, profile), log |
 | `tools/make-icon.swift` | draws `assets/icon-1024.png` |
 | `tools/live/` | live browser tests: a small test website and what people ask for on it |
 | `build.sh` | local build, signed with your Apple Development identity |
@@ -170,6 +172,10 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
   - `MOUSIFY_TASKLOG=0`: don't write the per-task record.
   - `MOUSIFY_BROWSER=Safari`, `MOUSIFY_PICTURES=1|0`: override the two switches.
   - `MOUSIFY_LOG_DIR`, `MOUSIFY_API_BASE`: another place for the logs, another address for Gemini (used by the tests).
+
+### Pictures of the interface
+
+`tools/shots/run.sh [folder]` draws the widget in every state and every settings page, in both languages, light and dark, into PNG files. It needs no key and no permission. Look at them after a change to the interface.
 
 ### Live browser tests
 

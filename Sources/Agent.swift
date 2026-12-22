@@ -138,7 +138,7 @@ final class Agent {
             listening = true; ui.listeningFlag = true
             cursor.setListening(true)
             lastActivity = Date()
-            ui.message = nil
+            if ui.message?.kind != .question { ui.message = nil }          // the question stays readable while it is answered
             if ui.phase != .working { ui.phase = live?.ready == true ? .listening : .connecting }
             ensureSession()
             if let file {
@@ -151,7 +151,7 @@ final class Agent {
         }
         if file != nil { go(); return }
         Mic.requestPermission { [self] ok in
-            if ok { go() } else { ui.show(.error, L("No microphone access. Open System Settings → Privacy → Microphone and enable Mousify", "ما عندي إذن للمايك. افتح System Settings ← Privacy ← Microphone وفعّل Mousify")) }
+            if ok { go() } else { ui.show(.error, L("Mousify may not use the microphone yet. Turn it on in the settings, then try again", "لا يوجد إذن لاستخدام الميكروفون. فعّل Mousify في الإعدادات ثم حاول مجدداً"), fix: .microphone) }
         }
     }
 
@@ -192,7 +192,7 @@ final class Agent {
         cancelled = true
         if let a = ui.approval { a.decide(false) }
         cursor.waitRing(at: nil)
-        ui.show(.info, L("Stopped", "وقّفت"), seconds: 1.5)
+        ui.show(.info, L("Stopped", "تم الإيقاف"), seconds: 1.5)
         closeSession()
         work.async { [self] in
             let wasActive = taskActive
@@ -226,9 +226,9 @@ final class Agent {
         Look.warmUp()
         if on, !CGPreflightScreenCaptureAccess() {
             CGRequestScreenCaptureAccess()
-            ui.show(.info, L("Turn Mousify on under System Settings → Privacy & Security → Screen Recording, then open it again", "فعّل Mousify من System Settings ← Privacy & Security ← Screen Recording، وبعدين افتحه من جديد"), seconds: 15)
+            ui.show(.info, L("Turn Mousify on under Screen Recording, then open it again", "فعّل Mousify في إعدادات Screen Recording ثم افتحه من جديد"), seconds: 15, fix: .screen)
         } else {
-            ui.show(.info, on ? L("Pictures: when needed", "الصور: وقت الحاجة") : L("Pictures: off", "الصور: مطفية"), seconds: 2)
+            ui.show(.info, on ? L("Pictures: when needed", "الصور: عند الحاجة") : L("Pictures: off", "الصور: متوقفة"), seconds: 2)
         }
     }
     private var taskActiveOnMain: Bool { ui.phase == .working || ui.phase == .approval }
@@ -237,7 +237,7 @@ final class Agent {
         if AXIsProcessTrusted() { return true }
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
-        ui.show(.error, L("Mousify needs Accessibility access: System Settings → Privacy & Security → Accessibility, then try again", "لازم تعطي Mousify صلاحية Accessibility من System Settings ← Privacy & Security ← Accessibility، وبعدين جرّب"))
+        ui.show(.error, L("Mousify needs Accessibility access to see the screen and click for you. Turn it on, then try again", "يحتاج Mousify إذن Accessibility ليرى الشاشة ويضغط بدلاً عنك. فعّله ثم حاول مجدداً"), fix: .accessibility)
         return false
     }
 
@@ -248,7 +248,7 @@ final class Agent {
         let engine = Engine.current
         let keyName = engine == .gpt ? "OPENAI_API_KEY" : "GEMINI_API_KEY"
         guard let key = engine == .gpt ? Config.openAIKey() : Config.apiKey() else {
-            ui.show(.error, L("No \(keyName) found (environment or ~/.zprofile)", "ما لقيت \(keyName) (لا بالبيئة ولا بـ ~/.zprofile)")); ui.phase = .idle; return
+            ui.show(.error, L("This engine needs your own \(engine == .gpt ? "OpenAI" : "Gemini") key", "يحتاج هذا المحرك إلى مفتاح \(engine == .gpt ? "OpenAI" : "Gemini") خاص بك"), fix: .key); ui.phase = .idle; return
         }
         let s: ModelSession
         switch engine { case .live: s = LiveSession(); case .flash: s = FlashSession(); case .gpt: s = GPTSession() }
@@ -350,10 +350,10 @@ final class Agent {
         resetPhase()
         if !(reason.contains("goAway") || reason.contains(" 1000") || Config.vocabRejected && !refused && reason.contains("1007")) {
             failures = failures.filter { Date().timeIntervalSince($0) < 30 } + [Date()]
-            ui.show(.error, refused ? L("The model refused the session: ", "النموذج رفض الجلسة: ") + reason.prefix(120) : L("Connection to the model dropped", "انقطع الاتصال بالنموذج"))
+            ui.show(.error, refused ? L("The model refused the session: ", "رفض النموذج الجلسة: ") + reason.prefix(120) : L("Connection to the model dropped", "انقطع الاتصال بالنموذج"))
         }
         if listening {
-            if failures.count >= 3 { stopListening(); ui.show(.error, L("The connection keeps dropping. Try again later", "الاتصال عم ينقطع. جرّب بعد شوي")); return }
+            if failures.count >= 3 { stopListening(); ui.show(.error, L("The connection keeps dropping. Try again later", "الاتصال ينقطع باستمرار. حاول بعد قليل")); return }
             ensureSession()
         } else if ui.phase != .idle {
             ui.phase = .idle
@@ -440,10 +440,12 @@ final class Agent {
         // 0.8 cents there: everything sent so far is billed again each time, and most of it is the prompt (measured in December 2026).
         Log.d(String(format: "task end (%@): %d steps in %d answers of the model, %.2f s, ", why, steps, turns, secs)
             + (costKnown || Engine.current != .live ? String(format: "%d input tokens ≈ $%.4f", tokensIn, Double(tokensIn) * 0.75 / 1e6) : String(format: "about $%.3f", Double(turns) * 0.008)))
+        let worked = ["done", "finish"].contains(endCall) && why == "done"
         DispatchQueue.main.async { [self] in
             ui.status = ""
             if ui.phase == .working || ui.phase == .approval {
                 ui.phase = listening ? .listening : .idle
+                if worked, ui.message == nil { ui.finish(true) }
             }
             let cmd = ui.heard.trimmingCharacters(in: .whitespacesAndNewlines)
             var rec = record; rec["heard"] = cmd
@@ -492,7 +494,7 @@ final class Agent {
             "with function calls: answer for a question, actions for a command, done if nothing is needed.)"
         if taskActive {
             if (steps == 0 || stuck) && s.isEmpty && !nudged { nudged = true; Log.d("  (no function call: nudging once)"); live?.sendText(nudge, turnComplete: true); askedModel = Date(); return }
-            if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) } }
+            if steps == 0 && s.isEmpty { DispatchQueue.main.async { self.ui.show(.info, L("No answer this time. Try saying it another way", "لم أصل إلى جواب. حاول صياغته بطريقة أخرى"), seconds: 4) } }
             if talked { endCall = asks ? "ask" : "answer"; guards.append("talked"); lastResult = "you \(asks ? "asked" : "answered"): \(s)" }
             endTask(asks ? "asked" : finishedByModel ? "done" : "turn complete", recycle: !asks)
         } else {
@@ -503,7 +505,7 @@ final class Agent {
                     voiceNudged = true; Log.d("  (no function call: nudging once)")
                     live?.sendText(nudge, turnComplete: true); work.async { self.askedModel = Date() }; return
                 }
-                if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, L("No answer this time. Try saying it another way", "ما طلع معي جواب، جرّب تقولها بطريقة تانية"), seconds: 4) }
+                if voiceNudged, s.isEmpty, ui.phase == .working { ui.show(.info, L("No answer this time. Try saying it another way", "لم أصل إلى جواب. حاول صياغته بطريقة أخرى"), seconds: 4) }
                 let heard = ui.heard.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !heard.isEmpty {
                     let arabic = heard.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) }
@@ -584,7 +586,7 @@ final class Agent {
             steps += 1
             if steps > Config.maxSteps {                // runaway model: end the task here
                 Log.d("  step limit reached"); terminal = true; lastResult = "stopped: too many steps"; endCall = "limit"
-                DispatchQueue.main.async { self.ui.show(.error, L("Stopped: too many steps. Try splitting the request", "وقفت: الطلب أخد خطوات كتير. جرّب تقسمه")) }
+                DispatchQueue.main.async { self.ui.show(.error, L("Stopped: too many steps. Try splitting the request", "توقفت لأن الطلب احتاج خطوات كثيرة. حاول تقسيمه")) }
                 continue
             }
             noteUnderstanding(c)
@@ -1082,7 +1084,7 @@ final class Agent {
         return m
     }
 
-    private func status(_ s: String) { DispatchQueue.main.async { self.ui.status = s } }
+    private func status(_ s: String) { DispatchQueue.main.async { self.ui.status = s; self.ui.acting = true } }
 
     private func perform(_ c: LiveSession.Call) -> ([String: Any], Settle) {
         let a = c.args
@@ -1107,7 +1109,7 @@ final class Agent {
 
         case "read_page":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no window"], .none) }
-            status(L("Reading the page", "عم اقرا الصفحة"))
+            status(L("Reading the page", "أقرأ الصفحة"))
             let t = Screen.readPage(app)
             Log.d("  read_page: \(t.count) chars")
             if isQuestion {   // the answer is usually right here: say so, instead of wandering off the page
@@ -1117,7 +1119,7 @@ final class Agent {
 
         case "look":
             guard let m = map else { return (["error": "no window"], .none) }
-            status(L("Taking a look", "عم اتطلّع"))
+            status(L("Taking a look", "ألقي نظرة"))
             let (picture, why) = Look.take(Agent.number(a["id"]).flatMap { Int(exactly: $0) }, page: a["page"] as? Bool ?? false, of: m)
             guard let picture else { return (["error": why], .none) }
             seen = picture
@@ -1139,21 +1141,21 @@ final class Agent {
             }
             let front = Screen.targetApp().flatMap { Browser.isOne($0) ? $0.bundleURL : nil }       // in a browser: stay in it
             guard let browser = front ?? Browser.current?.url else { return (["error": "no browser found"], .none) }
-            status(L("Opening ", "عم افتح ") + (url.host ?? ""))
+            status(L("Opening ", "أفتح ") + (url.host ?? ""))
             return Browser.open(url, in: browser) ? (["result": "opened \(url.absoluteString) in \(browser.deletingPathExtension().lastPathComponent)"], .app)
                 : (["error": "\(browser.lastPathComponent) did not open it"], .none)
 
         case "open_app":
             let name = a["name"] as? String ?? ""
-            status(L("Opening ", "عم افتح ") + name)
+            status(L("Opening ", "أفتح ") + name)
             let (r, opened) = Actions.openApp(name)
             return opened == nil ? (["error": r], .none) : (["result": r], .app)
 
         case "quit_app":
             let name = a["name"] as? String ?? ""
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
-            if !gate(Safety.risk(of: "quit"), L("Quit ", "بدي سكّر ") + name, app: app, at: nil) { return declined() }
-            status(L("Quitting ", "عم سكّر ") + name)
+            if !gate(Safety.risk(of: "quit"), L("Quit ", "إغلاق ") + name, app: app, at: nil) { return declined() }
+            status(L("Quitting ", "أغلق ") + name)
             let r = Actions.quitApp(name)
             return (r.hasPrefix("no running") || r.hasPrefix("could not") ? ["error": r] : ["result": r], .app)
 
@@ -1167,8 +1169,8 @@ final class Agent {
                         : "x and y are a place on the picture you looked at last: call look with an id or page=true first"], .none)
                 }
                 let what = short("\(a["label"] ?? "")")
-                if !gate(Safety.risk(of: what), L("Click “\(what)”", "بدي اكبس «\(what)»"), app: m.app, at: p) { return declined() }
-                status(L("Clicking “\(what)”", "عم اكبس «\(what)»"))
+                if !gate(Safety.risk(of: what), L("Click “\(what)”", "الضغط على «\(what)»"), app: m.app, at: p) { return declined() }
+                status(L("Clicking “\(what)”", "أضغط «\(what)»"))
                 point(at: p)
                 Actions.activate(m.app)
                 atPress = (m.gist(whole: false), false, what)
@@ -1204,8 +1206,8 @@ final class Agent {
             let dialog = m.tree.dialogText(around: found)
             let about = dialog == nil ? "" : m.tree.dialog.map { " · " + short($0, 60) } ?? ""                  // "Yes, cancel" alone says too little
             let word = found.label.hasPrefix("icon") ? "\(found.label) \(a["label"] ?? "")" : found.label      // no name of its own: what the model takes it for
-            if !gate(right ? .none : Safety.risk(of: word, role: found.role, draft: hasDraft(m), dialog: dialog), L("Click “\(what)”", "بدي اكبس «\(what)»") + about, app: m.app, at: found.center) { return declined() }
-            status(L("Clicking “\(short(found.label, 28))”", "عم اكبس «\(short(found.label, 28))»"))
+            if !gate(right ? .none : Safety.risk(of: word, role: found.role, draft: hasDraft(m), dialog: dialog), L("Click “\(what)”", "الضغط على «\(what)»") + about, app: m.app, at: found.center) { return declined() }
+            status(L("Clicking “\(short(found.label, 28))”", "أضغط «\(short(found.label, 28))»"))
             let gone: ([String: Any], Settle) = (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light)
             guard var it = stillThere(found, a, m) else { return gone }
             point(at: it.center)
@@ -1257,10 +1259,10 @@ final class Agent {
             let dialog = map?.tree.dialogText(around: field)
             let risk = submit ? Safety.risk(enterIn: field?.label ?? "", title: dialog == nil ? nil : map?.tree.dialog, dialog: dialog) : .none
             if let app = map?.app ?? Screen.targetApp(),
-               !gate(risk, L("Type “\(short(text))”", "بدي اكتب «\(short(text))»") + (submit ? L(" and press Enter", " واكبس Enter") : ""), app: app, at: it?.center) {
+               !gate(risk, L("Type “\(short(text))”", "كتابة «\(short(text))»") + (submit ? L(" and press Enter", " ثم Enter") : ""), app: app, at: it?.center) {
                 return declined()
             }
-            status(L("Typing", "عم اكتب"))
+            status(L("Typing", "أكتب"))
             if let found = it, let m = map {
                 guard let now = stillThere(found, a, m) else { return (["error": "\(found.name) is gone, the page changed. Look at the new screen."], .light) }
                 it = now
@@ -1286,8 +1288,8 @@ final class Agent {
             let (from, why) = resolve(a, in: m)
             let (to, whyTo) = resolve(["id": a["to_id"], "label": a["to_label"]].compactMapValues { $0 }, in: m)
             guard let from, let to else { return (["error": from == nil ? why : whyTo], .none) }
-            if !gate(Safety.risk(droppedOn: to.label, role: to.role), L("Drag “\(short(from.label))” to “\(short(to.label))”", "بدي اسحب «\(short(from.label))» على «\(short(to.label))»"), app: m.app, at: from.center) { return declined() }
-            status(L("Dragging", "عم اسحب"))
+            if !gate(Safety.risk(droppedOn: to.label, role: to.role), L("Drag “\(short(from.label))” to “\(short(to.label))”", "سحب «\(short(from.label))» على «\(short(to.label))»"), app: m.app, at: from.center) { return declined() }
+            status(L("Dragging", "أسحب"))
             lastItem = from
             point(at: from.center)
             Actions.activate(m.app)
@@ -1299,7 +1301,7 @@ final class Agent {
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
             let on = map.flatMap { m in m.items.first { $0.id == m.tree.focusedId } }, dialog = map?.tree.dialogText(around: on)
             let risk = Safety.risk(keys: combo, role: on?.role ?? "", label: on?.label ?? "", draft: map.map(hasDraft) ?? false, title: dialog == nil ? nil : map?.tree.dialog, dialog: dialog)
-            if !gate(risk, L("Press ", "بدي اكبس ") + combo, app: app, at: nil) {
+            if !gate(risk, L("Press ", "الضغط على ") + combo, app: app, at: nil) {
                 return declined()
             }
             status("⌨︎ \(combo)")
@@ -1318,14 +1320,14 @@ final class Agent {
         case "scroll":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
             let d = a["direction"] as? String ?? "down"
-            status(d == "up" || d == "top" ? L("Scrolling up", "سكرول لفوق") : L("Scrolling down", "سكرول لتحت"))
+            status(d == "up" || d == "top" ? L("Scrolling up", "أصعد في الصفحة") : L("Scrolling down", "أنزل في الصفحة"))
             Actions.activate(app)
             return (["result": Actions.scroll(app, d)], .light)
 
         case "scroll_to":
             guard let app = map?.app ?? Screen.targetApp() else { return (["error": "no app"], .none) }
             let t = a["text"] as? String ?? ""
-            status(L("Searching the page", "عم دوّر بالصفحة"))
+            status(L("Searching the page", "أبحث في الصفحة"))
             let (r, p) = Actions.scrollTo(app, t)
             if let p { point(at: p, click: false) }
             return (r.hasPrefix("text not found") ? ["error": r] : ["result": r], .light)
@@ -1375,7 +1377,7 @@ final class Agent {
         if cancelled { return (["error": "stopped by the user"], .none) }    // Stop pressed: stopTask handles the rest
         userDeclined = true
         lastResult = "the user declined the action, task stopped"
-        DispatchQueue.main.async { self.ui.show(.info, L("OK, I didn't do anything", "تمام، ما عملت شي"), seconds: 2) }
+        DispatchQueue.main.async { self.ui.show(.info, L("OK, I didn't do anything", "حسناً، لم أفعل شيئاً"), seconds: 2) }
         return (["error": "the user declined"], .none)
     }
 
@@ -1395,7 +1397,7 @@ final class Agent {
         if let auto = Config.env["MOUSIFY_AUTO_APPROVE"] {          // tests only: answer the approval automatically after 2 s
             DispatchQueue.main.async { [self] in
                 ui.phase = .approval
-                ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · \(L("mode", "وضع")) \(mode.title)") { _ in }
+                ui.approval = UIModel.Approval(title: title, detail: L("In \(app.localizedName ?? "-"). Risk: ", "في \(app.localizedName ?? "-"). التصنيف: ") + risk.arabic) { _ in }
                 if let p { cursor.move(to: p); cursor.waitRing(at: p) }
             }
             usleep(2_000_000)
@@ -1408,7 +1410,7 @@ final class Agent {
         DispatchQueue.main.async { [self] in
             if let p { cursor.move(to: p); cursor.waitRing(at: p) }
             ui.phase = .approval
-            ui.approval = UIModel.Approval(title: title, detail: "\(app.localizedName ?? "") · \(risk.arabic) · \(L("mode", "وضع")) \(mode.title)") { [weak self] yes in
+            ui.approval = UIModel.Approval(title: title, detail: L("In \(app.localizedName ?? "-"). Risk: ", "في \(app.localizedName ?? "-"). التصنيف: ") + risk.arabic) { [weak self] yes in
                 guard let self, self.ui.approval != nil else { return }
                 ok = yes
                 self.ui.approval = nil
