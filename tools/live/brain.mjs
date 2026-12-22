@@ -447,11 +447,12 @@ async function generate(model, body, busy = () => {}) {
 const wrote = o => (o.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
 
 class Brain {
-  usage = { in: 0, cached: 0, out: 0, heard: 0, spoken: 0 }; eyes = { looks: 0, ms: 0, in: 0, out: 0 }; ms = 0; turns = 0; again = 0; slowest = 0;
+  usage = { in: 0, cached: 0, out: 0, heard: 0, spoken: 0, guessed: 0 }; eyes = { looks: 0, ms: 0, in: 0, out: 0 }; ms = 0; turns = 0; again = 0; slowest = 0;
   took(d) { this.ms += d; this.turns++; this.slowest = Math.max(this.slowest, d); }
   count(u) {
-    if (!u) return; const sound = l => (l || []).filter(d => d.modality === 'AUDIO').reduce((n, d) => n + d.tokenCount, 0), n = this.usage;
-    n.in += u.promptTokenCount || 0; n.cached += u.cachedContentTokenCount || 0; n.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0);
+    if (!u) return; const sum = l => (l || []).reduce((n, d) => n + (d.tokenCount || 0), 0), sound = l => sum((l || []).filter(d => d.modality === 'AUDIO')), n = this.usage;
+    const read = sum(u.promptTokensDetails) || u.promptTokenCount || 0;      // the list by kind is billed; Live's total is up to three times as high
+    n.in += read; n.cached += Math.min(read, u.cachedContentTokenCount || 0); n.out += (u.candidatesTokenCount || u.responseTokenCount || 0) + (u.thoughtsTokenCount || 0);
     n.heard += sound(u.promptTokensDetails); n.spoken += sound(u.responseTokensDetails);      // sound costs more than text
   }
   /// After a question the next word is the user's.
@@ -522,12 +523,20 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
     });
     this.open.catch(() => {});
   }
-  send(o) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
+  send(o) { const text = JSON.stringify(o); if (o.clientContent || o.toolResponse) this.size += text.length / 3.3; if (this.ws.readyState === 1) this.ws.send(text); }
+  /// A command that ends with answer or done closes its turn early, and then Live never says what it took. So it is reckoned along the way, and
+  /// what Live does say takes its place: every answer is paid with all that was sent so far (322 and 222 are Google's own; measured in December 2026).
+  size = 322 + P.system.length / 3.75 + JSON.stringify(P.tools).length / 6.3; sound = 222; bill = {};
+  reckon(calls) {
+    const wrote = JSON.stringify(calls).length / 3.3, add = { in: this.size + this.sound, heard: this.sound, out: wrote + 200, guessed: 1 }; this.size += wrote;
+    for (const k in add) this.bill[k] = (this.bill[k] || 0) + add[k];
+  }
+  count(u) { super.count(u); this.bill = {}; }
   context(t) { this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: false } }); }
   /// As in the app: the microphone stays on, and the screen follows as soon as a voice is heard.
   async speak(text, screen) {
     const a = await speech(text), quiet = Buffer.alloc(3200), mic = b => this.send({ realtimeInput: { audio: { data: b.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
-    await this.open; clearInterval(this.mic); this.heard = '';
+    await this.open; clearInterval(this.mic); this.heard = ''; this.sound += a.length / 32000 * 25;
     for (let i = -3; i * 3200 < a.length; i++) { mic(i < 0 ? quiet : a.subarray(i * 3200, i * 3200 + 3200)); if (i === 4 && screen) this.context(screen); await pause(95); }
     this.mic = setInterval(() => mic(quiet), 100);
   }
@@ -544,7 +553,9 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
     for (;;) {
       const m = await this.message(30); said += m.serverContent?.outputTranscription?.text || '';
       if (m.closed) throw new Error(m.closed);
-      if (m.toolCall || m.serverContent?.turnComplete) { this.took(Date.now() - t0); return { calls: (m.toolCall?.functionCalls || []).map(c => ({ id: c.id, name: c.name, args: c.args || {} })), said }; }
+      if (m.toolCall || m.serverContent?.turnComplete) {
+        const calls = (m.toolCall?.functionCalls || []).map(c => ({ id: c.id, name: c.name, args: c.args || {} })); this.took(Date.now() - t0); if (calls.length) this.reckon(calls); return { calls, said };
+      }
     }
   }
   async rest(responses) {
@@ -554,8 +565,10 @@ class Live extends Brain {       // LiveSession: one WebSocket per command
       if (m.toolCall) { calls++; this.answer(m.toolCall.functionCalls.map(call => ({ call, response: { error: "wait for the user's reply to your question before doing anything" } }))); }
     }
   }
-  /// What the last answer cost is told a moment after it.
-  async settle() { for (let i = 0; this.owed && i < 30; i++) await pause(100); }
+  async settle() {
+    for (let i = 0; this.owed && i < 5; i++) await pause(100);
+    for (const k in this.bill) this.usage[k] += Math.round(this.bill[k]); this.bill = {};
+  }
   close() { clearInterval(this.mic); this.ws.close(); }
 }
 

@@ -108,7 +108,7 @@ def report(results, opt):
         groups.setdefault(r["id"].split("-")[0], []).append(r["ok"])
     print("\n" + "  ".join(f"{g} {sum(v)}/{len(v)}" for g, v in groups.items()))
     n = max(1, len(results))
-    tokens = {k: sum(c["tokens"].get(k, 0) for r in results for c in r["records"]) for k in ("in", "cached", "out", "heard", "spoken")}
+    tokens = {k: sum(c["tokens"].get(k, 0) for r in results for c in r["records"]) for k in ("in", "cached", "out", "heard", "spoken", "guessed")}
     price, eyes = PRICES.get(opt.model, (0, 0, 0)), {k: sum(c.get("eyes", {}).get(k, 0) for r in results for c in r["records"]) for k in ("looks", "ms", "in", "out")}
     cost = ((tokens["in"] - tokens["cached"]) * price[0] + tokens["cached"] * price[1] + tokens["out"] * price[2]) / 1e6
     if not opt.scripted:
@@ -125,8 +125,8 @@ def report(results, opt):
                 guards[g] = guards.get(g, 0) + 1
     print(f"{opt.model}: {sum(r['ok'] for r in results)}/{len(results)} passed · per scenario {sum(r['steps'] for r in results) / n:.1f} steps, "
           f"{sum(r['secs'] for r in results) / n:.1f} s · tokens in {tokens['in']:,} (cached {tokens['cached']:,}), out {tokens['out']:,} ≈ ${cost:.2f}")
-    if turns and not tokens["in"] and not opt.scripted:
-        print("(the API did not say how many tokens it took, so the cost is not in there)")
+    if tokens["guessed"] and not opt.scripted:
+        print(f"(reckoned for {tokens['guessed']} of {turns} answers: Live doesn't tell what a command took that ends with answer or done)")
     if turns:
         print(f"the model: {ms / turns / 1000:.1f} s per answer, the slowest {max(m['slowest'] for m in model) / 1000:.1f} s, {again} tries again because it was busy")
     if eyes["looks"] and "cost" in eyes:

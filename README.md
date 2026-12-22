@@ -18,7 +18,7 @@ It never talks back. Answers, questions and approvals appear in a small black pa
 - **Voice first.** Tap the right ⌥ key and speak. It detects when you stop. Follow-ups like "close it", "the next one" and "back to the previous" work, because it keeps a short memory of the last commands.
 - **Understands first, then acts.** Before the first step the model has to say what you want, on which item, and when it is done. When a name fits two items ("cancel Samer's order", and there are two), Mousify makes it ask instead of taking the first one. It never ends on a dialog that has just opened, and a question ends with an answer, in your language. It only says that something is done when the screen shows it, and is reminded of any step of its own plan that was skipped on the way.
 - **Acts without your mouse.** Buttons and links are pressed through the Accessibility API, and text is typed with real key codes or paste. A ghost pointer (black with a white rim) glides to where it acts, and stays on screen, breathing slowly, while it listens.
-- **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. Typical cost is about 1 cent per command or less.
+- **Cheap to run.** The screen is sent as a compact text map (`id role "label" @x,y`), not as screenshots. A native app costs about 200–700 tokens and a web page about 1–1.5k. With Gemini Live a simple command costs a little less than 1 cent and one with five steps about 4 cents, because every answer of the model is billed with everything sent so far.
 - **A small picture when text isn't enough** (off until you turn it on). For icons without a name, charts, photos and maps the model can ask to look. It gets a cut-out, or one small sheet with only the unnamed icons, at Gemini's lowest detail: 273 tokens, about $0.0002. Words on it are read on your Mac, and an icon that was recognised once keeps its name. The Live models can't point at a place on a picture, so for them a small model (`gemini-3.5-flash-lite`, about a second) looks and tells them what is where. For a place on a wide page it looks a second time, from closer up.
 - **Your default browser.** Websites open in Safari unless you pick another browser from its icon in the panel or from the menu bar. When a browser is already in front, Mousify stays in it.
 - **Three engines** you can switch at any time:
@@ -181,11 +181,11 @@ python3 tools/live/brain.py --chrome --model gemini-3.8-flash shop orders     # 
 python3 tools/live/brain.py --chrome --model gemini-3.8-live --voice talk     # the same, with the commands spoken instead of typed
 ```
 
-`run.py` uses the real screen and pointer, so leave the Mac alone while it runs. GitHub runs it on every pull request. `brain.py` needs Node and `playwright-core`, runs many commands at once, and prints what the round cost.
+`run.py` uses the real screen and pointer, so leave the Mac alone while it runs. GitHub runs it on every pull request. `brain.py` needs Node and `playwright-core`, runs many commands at once, and prints what the round cost (with Gemini Live about 3 cents per command, the scripted model is free).
 
 ### Scenario suite
 
-`tools/run-scenarios.sh` runs each typed command in `tools/scenarios.tsv` through the built app and scores how the task ended (answer, ask, done) from the task record, with steps, seconds and tokens. Run it before and after a change to the prompt or the agent loop. It acts on the real Mac (risky steps are declined automatically), so set up the screen each scenario's comment names and leave the Mac alone while it runs.
+`tools/run-scenarios.sh` runs each typed command in `tools/scenarios.tsv` through the built app and scores how the task ended (answer, ask, done) from the task record, with its steps, its seconds and how many answers of the model it took. Run it before and after a change to the prompt or the agent loop. It acts on the real Mac (risky steps are declined automatically), so set up the screen each scenario's comment names and leave the Mac alone while it runs.
 
 ## Releasing
 

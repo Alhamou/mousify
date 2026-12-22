@@ -77,6 +77,7 @@ final class Agent {
     private var refusals = 0                   // done/finish refused because nothing was answered or checked yet
     private var unchangedRun = 0               // actions in a row with no visible effect
     private var tokensOut = 0
+    private var costKnown = false              // the model's API told what this task took
     private var callLog: [String] = []         // every call of the task, for the task record
     private var guards: [String] = []          // which guards fired, for the task record
     private var endCall = ""                   // answer | ask | done | finish | "" (how the task ended)
@@ -288,7 +289,7 @@ final class Agent {
         s.onUsage = { [weak self] p, r in
             guard let self else { return }
             self.work.async {
-                if self.taskActive { self.tokensIn += p; self.tokensOut += r } else { TaskLog.lateUsage(prompt: p, response: r) }
+                if self.taskActive { self.tokensIn += p; self.tokensOut += r; self.costKnown = true } else { TaskLog.lateUsage(prompt: p, response: r) }
                 Log.d("  usage: prompt \(p) · response \(r)")
             }
         }
@@ -414,7 +415,7 @@ final class Agent {
         taskActive = true; cancelled = false; steps = 0; taskStart = Date(); tokensIn = 0
         finishedByModel = false; said = ""; userDeclined = false; trace = []; intent = ""; opened = ""; nudged = false; typedInto = [:]
         kind = ""; target = ""; doneWhen = ""; isQuestion = false; cue = .none; askedFirstFields = false; refusals = 0; unchangedRun = 0
-        tokensOut = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
+        tokensOut = 0; costKnown = false; turns = 0; callLog = []; guards = []; endCall = ""; carriedOn = false; pressedInVain = nil; seen = nil; pages = []
         request = ""; acted = 0; pending = false; worked = false; warned = []; owed = []; resumed = []; stuck = false; shown = (map?.text ?? "") + away
         DispatchQueue.main.async { self.ui.phase = .working }
     }
@@ -433,10 +434,12 @@ final class Agent {
             "at": ISO8601DateFormatter().string(from: taskStart), "engine": Engine.current.rawValue, "model": Engine.current.model,
             "intent": meant, "kind": kind, "target": target, "done_when": doneWhen, "question": isQuestion,
             "end": why, "end_call": endCall, "result": result, "steps": steps, "calls": callLog, "did": did, "guards": guards,
-            "secs": (secs * 100).rounded() / 100, "tokens_in": tokensIn, "tokens_out": tokensOut,
+            "secs": (secs * 100).rounded() / 100, "tokens_in": tokensIn, "tokens_out": tokensOut, "answers": turns,
         ]
-        // rough cost at Live text-input pricing ($0.75 / 1M); audio in adds ~$0.005/min of listening
-        Log.d(String(format: "task end (%@): %d steps, %.2f s, ~%d input tokens ≈ $%.4f", why, steps, secs, tokensIn, Double(tokensIn) * 0.75 / 1e6))
+        // Live tells what a task took only when its turn is complete, and answer or done ends the task before that. One answer costs about
+        // 0.8 cents there: everything sent so far is billed again each time, and most of it is the prompt (measured in December 2026).
+        Log.d(String(format: "task end (%@): %d steps in %d answers of the model, %.2f s, ", why, steps, turns, secs)
+            + (costKnown || Engine.current != .live ? String(format: "%d input tokens ≈ $%.4f", tokensIn, Double(tokensIn) * 0.75 / 1e6) : String(format: "about $%.3f", Double(turns) * 0.008)))
         DispatchQueue.main.async { [self] in
             ui.status = ""
             if ui.phase == .working || ui.phase == .approval {

@@ -119,7 +119,9 @@ final class LiveSession: NSObject, URLSessionWebSocketDelegate {
             onReady?()
         }
         if let u = m["usageMetadata"] as? [String: Any] {   // before turnComplete, so the task total includes it
-            onUsage?(u["promptTokenCount"] as? Int ?? 0, u["responseTokenCount"] as? Int ?? 0)
+            // the list by kind is what is billed, the total is up to three times as high (Google on its forum, December 2026)
+            let read = (u["promptTokensDetails"] as? [[String: Any]] ?? []).reduce(0) { $0 + ($1["tokenCount"] as? Int ?? 0) }
+            onUsage?(read > 0 ? read : u["promptTokenCount"] as? Int ?? 0, u["responseTokenCount"] as? Int ?? 0)
         }
         if let va = m["voiceActivity"] as? [String: Any], let type = va["type"] as? String {
             onVoice?(type == "ACTIVITY_START")
