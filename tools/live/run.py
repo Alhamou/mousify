@@ -176,7 +176,7 @@ class Runner:
                 out.write("old")
 
     def disk(self, s):
-        """What is there now: every file, the parts of the page on each new picture, and what went to AirDrop."""
+        """What is there now: every file and folder, the parts of the page on each new picture, and what went to AirDrop."""
         paths = sorted((os.path.join(d, f) for d, _, fs in os.walk(self.home) for f in fs), key=os.path.getmtime)
         names, shots, size = [unicodedata.normalize("NFC", os.path.relpath(p, self.home)) for p in paths], [], None
         for p, name in zip(paths, names):
@@ -187,7 +187,8 @@ class Runner:
                 if "disk.shots" in s.want:
                     shots.append(painted(png))
         sent = os.path.join(self.home, "airdrop.txt")
-        return {"files": names, "shots": shots, "size": size, "sent": open(sent, encoding="utf-8").read() if os.path.exists(sent) else ""}
+        dirs = [unicodedata.normalize("NFC", os.path.relpath(os.path.join(d, x), self.home)) for d, xs, _ in os.walk(self.home) for x in xs]
+        return {"files": names, "dirs": dirs, "shots": shots, "size": size, "sent": open(sent, encoding="utf-8").read() if os.path.exists(sent) else ""}
 
     # ---- one scenario
 

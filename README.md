@@ -138,6 +138,7 @@ mic (16 kHz) ──► model session (Live / Flash / Realtime)
 - What leaves your Mac: your voice while listening, and the text map of the front window. Both go to the engine you picked (Google or OpenAI), using your own API key.
 - With pictures on, also a cut-out of the front window whenever the model asks to look. It only ever shows the app in front, never other windows or the desktop.
 - Screenshots you ask for stay on your Mac. They go only where you send them.
+- When you ask for files or folders, the names of the ones that fit go to the engine, never what is in them. When nothing fits, it gets the newest names instead (up to 12 files or 20 folders from Documents, Desktop, Downloads and your home folder), so that it can find «السفر» in a folder called "Travel".
 - Nothing else is sent, nothing is stored remotely, and there is no telemetry.
 - A small log is kept at `~/Library/Logs/Mousify.log`; at 512 KB it moves to `Mousify.1.log`.
 - One line per finished task (what was heard, what the model understood, its steps, how it ended, tokens) goes to `~/Library/Logs/Mousify-tasks.jsonl`, rotated at 2 MB. It stays on this Mac. `MOUSIFY_TASKLOG=0` turns it off.
