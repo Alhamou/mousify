@@ -147,13 +147,13 @@ enum Actions {
     /// What typing did: in words, what the field shows when that isn't simply the text, and why it failed.
     typealias Typed = (how: String, shows: String?, problem: String?)
 
-    /// Focus `it` (or keep the current focus), then type. Single-line fields are replaced, text areas appended to.
-    /// Lists, sliders and date fields are set to the value instead.
-    static func type(_ text: String, into it: Item?, submit: Bool) -> Typed {
+    /// Focus `it` (or keep the current focus), then type. Single-line fields are replaced, text areas go on at their end
+    /// unless `clear` empties them first. Lists, sliders and date fields are set to the value instead.
+    static func type(_ text: String, into it: Item?, submit: Bool, clear: Bool = false) -> Typed {
         if let it, let r = set(text, on: it) { return r }
         let before = it.map { shown($0.el) }
-        if let it { focus(it) }
-        if !typeKeys(text) { typeUnicode(text) }
+        if let it { focus(it); makeRoom(in: it, clear: clear) }
+        if text.isEmpty, it != nil { _ = press("delete") } else if !typeKeys(text) { typeUnicode(text) }
         var now = it.map { shown($0.el) }
         if let it, let old = before, now == old, old != text, !text.isEmpty {          // nothing arrived: click into it for real
             usleep(150_000)
@@ -161,7 +161,7 @@ enum Actions {
             if now == old {
                 mouseClick(at: it.center, double: false, right: false)
                 usleep(80_000)
-                if replaces(it) { _ = press("cmd+a"); usleep(50_000) }
+                makeRoom(in: it, clear: clear)
                 typeUnicode(text)
                 now = shown(it.el)
             }
@@ -173,7 +173,6 @@ enum Actions {
                 whole ? nil : String(now!.suffix(80)), nil)
     }
 
-    private static func replaces(_ it: Item) -> Bool { ["input", "search", "combo"].contains(it.role) }
     private static func shown(_ e: AXUIElement) -> String { AX.attr(e, kAXValueAttribute) as? String ?? "" }
 
     private static func focus(_ it: Item) {
@@ -182,7 +181,11 @@ enum Actions {
             if !axPress(it.el) { mouseClick(at: it.center, double: false, right: false) }
         }
         usleep(60_000)
-        if replaces(it) { _ = press("cmd+a"); usleep(50_000) }
+    }
+    private static func makeRoom(in it: Item, clear: Bool) {
+        if clear || ["input", "search", "combo"].contains(it.role) { _ = press("cmd+a") }
+        else if it.role == "textarea", !shown(it.el).isEmpty { _ = press("cmd+down") } else { return }
+        usleep(50_000)
     }
 
     // MARK: lists, sliders, dates

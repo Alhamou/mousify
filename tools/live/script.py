@@ -200,7 +200,7 @@ class Script:
 
     def do_fill(self, st):
         it = yield from self.find(st["on"], st.get("near"))
-        yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"], **({"submit": True} if st.get("submit") else {})}, refuse=bool(st.get("refuse")))
+        yield from self.call("type_text", {"id": it.id, "label": it.label, "text": st["text"], **{k: True for k in ("submit", "replace") if st.get(k)}}, refuse=bool(st.get("refuse")))
 
     def do_type(self, st):
         yield from self.call("type_text", {"text": st["text"]})

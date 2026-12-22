@@ -921,7 +921,7 @@ final class Agent {
             }
             if let app = map?.app ?? Screen.targetApp() { Actions.activate(app) }
             lastItem = it
-            let r = through { Actions.type(text, into: it, submit: submit) }
+            let r = through { Actions.type(text, into: it, submit: submit, clear: a["replace"] as? Bool ?? false) }
             if let problem = r.problem { return (["error": problem], .light) }
             var out: [String: Any] = ["result": r.how]
             if let now = r.shows { out["field_shows"] = now }

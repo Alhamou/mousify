@@ -119,7 +119,7 @@ enum Prompt {
     - Open or switch apps with open_app; quit an app with quit_app (more reliable than cmd+q). In Finder open \
     files/folders with click double=true.
     - Typing without an id types into the focused field. With an id the field is focused first (single-line fields are \
-    replaced). field_shows in the response = what the field holds when that isn't simply your text.
+    replaced, a text area goes on after what it holds). field_shows in the response = what the field holds when that isn't simply your text.
     - READING: the screen lists only the visible part. To answer questions about a page, document, email or long list, \
     call read_page (full text, including what is scrolled away) and answer right away: do NOT scroll for questions. \
     Only when the user asks to SEE/show a part, call scroll_to with a short exact phrase copied from the page. Use scroll \
@@ -262,6 +262,7 @@ enum Prompt {
         fn("type_text", "Type text into a field, or set a select (option name), slider (number or percent) or date (YYYY-MM-DD). Without id/label: type into the focused field.",
            ["text": ["type": "string"], "id": ["type": "integer"], "label": ["type": "string"],
             "near": ["type": "string", "description": "when several fields have this label: a text from the same row or card"],
+            "replace": ["type": "boolean", "description": "true: empty the text area first, to correct or rewrite what it holds"],
             "submit": ["type": "boolean", "description": "press Enter after typing"]], ["text"]),
         fn("drag", "Drag one element and drop it on another (to reorder a list, move a card…).",
            ["id": ["type": "integer"], "label": ["type": "string", "description": "the element to drag"],

@@ -168,7 +168,7 @@ function eyes() {
       return { ...brief(it), dialog };
     },
     /// Actions.set for lists, sliders and dates; null for an ordinary field
-    set(text) {
+    set(text, clear) {
       const e = this.el, say = () => e.dispatchEvent(new Event('change', { bubbles: true }));
       if (e.tagName === 'SELECT') {
         const o = [...e.options].find(x => low(x.textContent) === low(text)) || [...e.options].find(x => low(x.textContent).startsWith(low(text))) || [...e.options].find(x => low(x.textContent).includes(low(text)));
@@ -183,7 +183,8 @@ function eyes() {
         const r = e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width * (n - lo) / (hi - lo) })); return { result: `set to ${text}` };
       }
       if (e.type === 'date') { if (!/^\d{4}-\d\d-\d\d$/.test(text.trim())) return { error: 'write a date as YYYY-MM-DD and a time as HH:MM' }; e.value = text.trim(); say(); return { result: `set to ${text}` }; }
-      e.focus(); if (e.select && e.tagName === 'INPUT') e.select(); return null;
+      e.focus(); if (e.tagName === 'INPUT') e.select?.(); else if (e.select) clear ? e.select() : e.setSelectionRange(1e9, 1e9); else { const s = getSelection(); s.selectAllChildren(e); if (!clear) s.collapseToEnd(); }
+      return null;
     },
     holds() { return this.el.value ?? this.el.innerText ?? ''; },
     read() { return document.body.innerText.replace(/\n{2,}/g, '\n').slice(0, 24000); },
@@ -291,9 +292,9 @@ class World {
           const it = await js(x => __mousify.resolve(x), a); if (it.error) return [it, 0];
           if (it.role === 'password' || /password|passcode|one-time|\botp\b|verification code|security code|cvv|cvc|card number|كلمة السر|كلمة المرور|رمز التحقق|رقم البطاقة/i.test(it.label)) return [{ error: 'this looks like a password/code field: ask the user to type it' }, 0];
           if (!gate(a.submit ? (/message|reply|comment|chat|compose|write|post|رسالة|رد|تعليق|اكتب/i.test(it.label) ? 2 : 1) : 0)) return [{ declined: true }, 0];
-          this.last = it; const set = await js(x => __mousify.set(x), text); if (set) return [set.result ? { result: `${set.result} in ${it.role} "${it.label}"` } : set, 1];
+          this.last = it; const set = await js(([t, clear]) => __mousify.set(t, clear), [text, !!a.replace]); if (set) return [set.result ? { result: `${set.result} in ${it.role} "${it.label}"` } : set, 1];
         } else if (this.blank) { if (!a.submit) return [{ result: 'typed into focused field' }, 1]; return this.go(text); }
-        await page.keyboard.insertText(text);
+        if (text || !(a.id || a.label)) await page.keyboard.insertText(text); else await page.keyboard.press('Backspace');
         const holds = a.id || a.label ? await js(() => __mousify.holds()).catch(() => text) : text;
         if (a.submit) await page.keyboard.press('Enter');
         return [{ result: `typed into ${this.last && (a.id || a.label) ? `${this.last.role} "${this.last.label}"` : 'focused field'}${a.submit ? ' + Enter' : ''}`, ...(holds.endsWith(text) ? {} : { field_shows: holds.slice(-80) }) }, a.submit ? 2 : 1];
