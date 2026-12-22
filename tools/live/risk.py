@@ -30,6 +30,7 @@ ASKS = {
     "gone": named("btn", "Delete", "Delete 3 photos", "Remove", "Discard draft", "Don’t Save", "Clear History", "Deactivate account", "Close my account", "Cancel subscription", "icon:trash", "حذف", "الحذف", "إزالة",
                   "عدم الحفظ", "إلغاء الاشتراك", "Löschen", "Konto löschen", "Entfernen", "Kündigen", "Bestellung stornieren", "Papierkorb leeren", "Nicht sichern")
             + named("mitem", "Move to Trash", "Empty Trash…", "Delete…", "حذف المحادثة", "In den Papierkorb legen") + named("text", "Delete", "حذف للجميع"),
+    "dropped on": named("dock", "Trash", drop="1") + named("text", "سلة المهملات", drop="1") + named("link", "Papierkorb", "Archive", drop="1") + named("btn", "Delete", drop="1"),
     "sent": named("btn", "Send", "Send message", "Post", "Publish", "Share", "Archive", "Log out", "Install", "Allow", "Merge pull request", "Repost", "Block Samer", "Leave group", "حظر", "الخروج من المجموعة", "إرسال", "نشر", "مشاركة", "تسجيل الخروج", "Senden", "Absenden",
                   "Abschicken", "Teilen", "Abmelden", "Cut", "قص") + named("btn", "Reply", "Comment", "الرد", "تعليق", "Antworten", "Kommentieren", draft="1")
             + named("mitem", "Shut Down…", "Restart…", "Log Out Samer…", "إيقاف التشغيل…"),
@@ -51,6 +52,7 @@ FREE = {
                        "Follow", "Download", "Close", "Remove filter: Blue", "Remove all filters", "إزالة الفلتر", "Orders", "طلباتي", "Meine Bestellungen", "Track order", "Order history", "Haircut · €15", "قص شعر · 15 €", "Postpone",
                        "Allow all", "Allow all cookies", "السماح للكلّ", "Alle zulassen", "Code Block")
                  + named("check", "Push notifications", "Newsletter"),
+    "dropped on": named("text", "Buy bread", "Pay rent", drop="1") + named("row", "Move the sofa", drop="1") + named("cell", "Documents", drop="1") + named("link", "Work", drop="1"),
     "out of a dialog": named("btn", "Cancel", "Keep order", "No", "إلغاء", "Abbrechen", **FINAL),
     "keys": pressed("return", role="search", label="Search messages") + pressed("return", role="textarea", label="Message ChatGPT") + pressed("return", role="textarea", label="Write your prompt to Claude") + pressed("return", role="input", label="City") + pressed("return", role="btn", label="Keep order", **FINAL) + pressed("return", role="input", label="Search", title="Share", dialog="Share")
             + pressed("space") + pressed("space", role="btn", label="Play") + pressed("escape", **FINAL) + pressed("tab") + pressed("cmd+t") + pressed("backspace"),

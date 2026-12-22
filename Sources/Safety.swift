@@ -98,6 +98,11 @@ enum Safety {
         return isFinal(dialog) && !leaves ? .critical : own
     }
 
+    /// Dropping something on the Trash deletes it, on a button does what the button says. On another item of a list it only changes the order.
+    static func risk(droppedOn label: String, role: String) -> Risk {
+        bin.contains(words(label).joined(separator: " ")) ? .critical : Screen.pressable.contains(role) ? risk(of: label, role: role, draft: true) : .none
+    }
+
     /// A dialog that says there is no way back ("You can't undo this"). The button that goes ahead there is as risky as "Delete",
     /// whatever it is called. The way out of the dialog is not.
     static func isFinal(_ dialog: String?) -> Bool {

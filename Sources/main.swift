@@ -208,6 +208,7 @@ if CommandLine.arguments.contains("--risk") {
     let asked = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [[String: String]] ?? []
     let risks = asked.map { a -> Int in
         let label = a["label"] ?? "", role = a["role"] ?? "", draft = a["draft"] != nil
+        if a["drop"] != nil { return Safety.risk(droppedOn: label, role: role).rawValue }
         return (a["keys"].map { Safety.risk(keys: $0, role: role, label: label, draft: draft, title: a["title"], dialog: a["dialog"]) } ?? Safety.risk(of: label, role: role, draft: draft, dialog: a["dialog"])).rawValue
     }
     FileHandle.standardOutput.write((try? JSONSerialization.data(withJSONObject: risks)) ?? Data())

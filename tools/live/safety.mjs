@@ -34,12 +34,13 @@ export default function safety(W) {
     if (!mods.length && /^(btn|link|check|radio|select|menu|tab|mbar|mitem|toggle)$/.test(role) && (go || key === 'space')) return Math.max(go ? 1 : 0, click(label, { role, draft, dialog }));
     return go ? enter(label, title, dialog) : 0;
   }
+  const drop = (label, role) => W.bin.includes(tokens(label).join(' ')) ? 3 : /^(btn|link|check|radio|select|menu|tab|mbar|mitem|toggle|combo)$/.test(role) ? click(label, { role, draft: true }) : 0;
   const secret = label => W.secrets.some(w => label.toLowerCase().includes(w)) || /\bpin\b/i.test(label);
-  return { name, click, enter, keys, composes, secret };
+  return { name, click, drop, enter, keys, composes, secret };
 }
 
 if (process.argv[1]?.endsWith('safety.mjs')) {      // risk.py: { words, asked } → the risks
   let text = ''; for await (const part of process.stdin) text += part;
   const { words, asked } = JSON.parse(text), s = safety(words);
-  process.stdout.write(JSON.stringify(asked.map(({ keys, label = '', ...o }) => keys ? s.keys(keys, { ...o, label, draft: !!o.draft }) : s.click(label, { ...o, draft: !!o.draft }))));
+  process.stdout.write(JSON.stringify(asked.map(({ keys, drop, label = '', ...o }) => drop ? s.drop(label, o.role) : keys ? s.keys(keys, { ...o, label, draft: !!o.draft }) : s.click(label, { ...o, draft: !!o.draft }))));
 }

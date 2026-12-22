@@ -391,6 +391,7 @@ class World {
       }
       case 'drag': {
         const from = await js(x => __mousify.resolve(x), a), to = await js(x => __mousify.resolve(x), { id: a.to_id, label: a.to_label }); if (from.error || to.error) return [from.error ? from : to, 0];
+        if (!gate(SAFE.drop(to.label, to.role))) return [{ declined: true }, 0];
         this.last = from; const m = page.mouse; await m.move(from.x, from.y); await m.down(); await m.move(to.x, to.y - 5, { steps: 8 }); await m.move(to.x, to.y, { steps: 3 }); await m.up();
         return [{ result: `dragged ${from.name} onto ${to.name}` }, 1];
       }

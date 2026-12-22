@@ -176,7 +176,7 @@ Run the binary directly: `build/Mousify.app/Contents/MacOS/Mousify …`
 `tools/live` has a small website (shop, orders, mail, ads, travel, video, forms, …) and a list of real commands for it, many in Syrian Arabic. The pages report what happened, so a test passes only when the right thing was bought, sent, set or left alone.
 
 ```bash
-python3 tools/live/risk.py                 # does it ask before what can't be taken back, and only then? 205 names of real buttons and links
+python3 tools/live/risk.py                 # does it ask before what can't be taken back, and only then? 215 names of real buttons and links
 python3 tools/live/run.py                  # Mousify drives Safari with a scripted model: tests its eyes and hands, no API key
 python3 tools/live/run.py --engine live --spoken mail     # through the Live engine, and said instead of typed
 python3 tools/live/run.py --brain live     # the same with the real model of an engine: live, flash or gpt

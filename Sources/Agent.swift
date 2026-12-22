@@ -1286,7 +1286,7 @@ final class Agent {
             let (from, why) = resolve(a, in: m)
             let (to, whyTo) = resolve(["id": a["to_id"], "label": a["to_label"]].compactMapValues { $0 }, in: m)
             guard let from, let to else { return (["error": from == nil ? why : whyTo], .none) }
-            if !gate(Safety.risk(of: to.label), L("Drag “\(short(from.label))” to “\(short(to.label))”", "بدي اسحب «\(short(from.label))» على «\(short(to.label))»"), app: m.app, at: from.center) { return declined() }
+            if !gate(Safety.risk(droppedOn: to.label, role: to.role), L("Drag “\(short(from.label))” to “\(short(to.label))”", "بدي اسحب «\(short(from.label))» على «\(short(to.label))»"), app: m.app, at: from.center) { return declined() }
             status(L("Dragging", "عم اسحب"))
             lastItem = from
             point(at: from.center)
